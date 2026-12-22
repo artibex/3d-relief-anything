@@ -1,7 +1,7 @@
 """Drive the interface in a real headless browser and check what users rely on.
 
 Usage: ``uv run --with playwright==1.63.0 python tests/web/ui_check.py --out DIR``
-(``--chromium PATH`` uses an installed browser). Checks the three steps by
+(``--chromium PATH`` uses an installed browser, ``--url`` a running server). Checks the three steps by
 keyboard only, text contrast, type size, overflow, console errors, both
 languages and the fallback without WebGL; writes screenshots into DIR.
 """
@@ -361,6 +361,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="browser check of the interface")
     parser.add_argument("--out", type=Path, required=True, help="screenshot folder")
     parser.add_argument("--chromium", help="path of an installed Chromium")
+    parser.add_argument("--url", help="check a running server instead of the fakes")
     # Screenshots go where the caller wants.
     arguments = parser.parse_args()
     arguments.out.mkdir(parents=True, exist_ok=True)
@@ -368,7 +369,10 @@ def main() -> int:
     failed = False
     with tempfile.TemporaryDirectory() as work, sync_playwright() as playwright:
         logo = make_logo(Path(work) / "logo.png")
-        process, url = start_server(Path(work) / "data")
+        # A given server is checked as it is, for example with the real engine.
+        process, url = None, arguments.url
+        if not url:
+            process, url = start_server(Path(work) / "data")
         try:
             gpu = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
             browser = playwright.chromium.launch(**launch, args=gpu)
@@ -403,9 +407,10 @@ def main() -> int:
             print(f"without WebGL: {len(errors)} errors {errors}")
             failed = failed or bool(errors)
         finally:
-            # The server must end with the check.
-            process.terminate()
-            process.wait(20)
+            # An own server must end with the check.
+            if process:
+                process.terminate()
+                process.wait(20)
     return int(failed)
 
 
