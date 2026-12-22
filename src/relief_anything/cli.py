@@ -1,0 +1,273 @@
+"""Command line: ``relief-anything serve | build | printers``.
+
+Usage: ``relief-anything build logo.png --printer bambu_p2s --size 160 --out out/``.
+Heavy imports happen inside the commands, because worker processes load this
+module again before their thread limits are set.
+"""
+from __future__ import annotations
+
+import argparse  # command line options
+import logging  # server messages
+import sys  # exit status and error output
+from dataclasses import replace  # apply options to the settings
+from pathlib import Path  # files
+
+PROGRAM = "relief-anything"  # name in help texts
+VARIANT_CHOICES = ("two", "swap", "parts")  # same ids as contracts.VARIANTS
+
+
+def _sizes(text: str) -> list[float]:
+    """Parse "160" or "120,200" into millimetres.
+
+    Args:
+        text: Value of --size.
+
+    Returns:
+        Long sides in mm.
+
+    Raises:
+        argparse.ArgumentTypeError: Not a number in the printable range.
+    """
+    try:
+        sizes = [float(part) for part in text.split(",") if part.strip()]
+    except ValueError:
+        sizes = []
+    if not sizes or not all(20 <= size <= 1000 for size in sizes):
+        raise argparse.ArgumentTypeError("sizes are 20 to 1000 (mm)")
+    return sizes
+
+
+def _bed(text: str) -> tuple[float, float]:
+    """Parse "220x220".
+
+    Args:
+        text: Value of --bed.
+
+    Returns:
+        Width and depth in mm.
+
+    Raises:
+        argparse.ArgumentTypeError: Wrong format.
+    """
+    width, _, depth = text.lower().partition("x")
+    try:
+        return float(width), float(depth)
+    except ValueError:
+        raise argparse.ArgumentTypeError("write the bed as 220x220") from None
+
+
+def _add_build_options(parser: argparse.ArgumentParser) -> None:
+    """Define the options of the build command.
+
+    Args:
+        parser: Parser of "build".
+
+    Returns:
+        Nothing.
+    """
+    parser.add_argument("image", type=Path, help="PNG, JPG, WebP or SVG file")
+    parser.add_argument("--out", type=Path, required=True, help="output folder")
+    parser.add_argument("--printer", default="bambu_p2s", help="see 'printers'")
+    parser.add_argument("--bed", type=_bed, help="bed of --printer custom, 220x220")
+    parser.add_argument(
+        "--size",
+        type=_sizes,
+        action="extend",
+        help="long side in mm, repeatable (default 160)",
+    )
+    parser.add_argument(
+        "--variant",
+        choices=VARIANT_CHOICES,
+        action="append",
+        help="repeatable (default all three)",
+    )
+    parser.add_argument(
+        "--colours", type=int, choices=range(2, 9), help="default automatic"
+    )
+    parser.add_argument("--mode", choices=("auto", "flat", "photo"), default="auto")
+    parser.add_argument(
+        "--background", choices=("auto", "keep", "remove"), default="auto"
+    )
+    parser.add_argument(
+        "--outline",
+        choices=("motif", "rectangle", "rounded", "circle"),
+        default="motif",
+    )
+    parser.add_argument("--margin", type=float, default=4.0, help="border in mm")
+    parser.add_argument("--frame", type=float, default=0.0, help="raised rim in mm")
+    parser.add_argument(
+        "--no-texture", action="store_true", help="no shading in the top colour"
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Define all commands.
+
+    Returns:
+        The parser.
+    """
+    parser = argparse.ArgumentParser(prog=PROGRAM, description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    serve = commands.add_parser("serve", help="start the web interface")
+    serve.add_argument("--host", help="default RELIEF_HOST or 127.0.0.1")
+    serve.add_argument("--port", type=int, help="default RELIEF_PORT or 8000")
+    serve.add_argument("--data-dir", type=Path, help="default RELIEF_DATA_DIR")
+    _add_build_options(commands.add_parser("build", help="convert one image"))
+    commands.add_parser("printers", help="list printer ids")
+    return parser
+
+
+def serve(arguments: argparse.Namespace, backends) -> int:
+    """Run the web server until it is stopped.
+
+    Args:
+        arguments: Parsed options.
+        backends: Engine and export modules, or None for the real ones.
+
+    Returns:
+        Exit status 0.
+    """
+    import uvicorn  # web server
+
+    from relief_anything.web.app import create_app
+    from relief_anything.web.settings import Settings
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    settings = Settings.from_env()
+    chosen = {
+        "host": arguments.host,
+        "port": arguments.port,
+        "data_dir": arguments.data_dir,
+    }
+    settings = replace(settings, **{k: v for k, v in chosen.items() if v is not None})
+    uvicorn.run(
+        create_app(settings, backends),
+        host=settings.host,
+        port=settings.port,
+        # Forwarded headers are read by the app, only from trusted proxies.
+        proxy_headers=False,
+        server_header=False,
+        timeout_graceful_shutdown=5,
+    )
+    return 0
+
+
+def build(arguments: argparse.Namespace, backends) -> int:
+    """Convert one image into printable files.
+
+    Args:
+        arguments: Parsed options.
+        backends: Engine and export modules, or None for the real ones.
+
+    Returns:
+        Exit status 0.
+
+    Raises:
+        ReliefError: Expected failure.
+    """
+    from relief_anything.build import Backends, load_backend, run_build
+    from relief_anything.contracts import VARIANTS, AnalyzeOptions, ReliefRequest
+    from relief_anything.web.uploads import slug_of
+
+    backends = backends or Backends()
+    palette = ()
+    # A wished colour count needs its own analysis; otherwise run_build does it.
+    if arguments.colours:
+        options = AnalyzeOptions(
+            arguments.colours, arguments.mode, arguments.background
+        )
+        engine = load_backend(backends.engine)
+        palette = engine.analyze_image(arguments.image, options).palette
+    request = ReliefRequest(
+        palette=palette,
+        printer_id=arguments.printer,
+        bed_mm=arguments.bed,
+        variants=tuple(dict.fromkeys(arguments.variant or VARIANTS)),
+        long_sides_mm=tuple(dict.fromkeys(arguments.size or [160.0])),
+        mode=arguments.mode,
+        background=arguments.background,
+        outline=arguments.outline,
+        margin_mm=arguments.margin,
+        frame_mm=arguments.frame,
+        texture=not arguments.no_texture,
+    )
+    last_line = ""
+
+    def show(fraction: float, step: str) -> None:
+        """Print a progress line when it changes.
+
+        Args:
+            fraction: Share done.
+            step: Step key.
+
+        Returns:
+            Nothing.
+        """
+        nonlocal last_line
+        line = f"{fraction:4.0%} {step}"
+        if line != last_line:
+            print(line, file=sys.stderr)
+            last_line = line
+
+    result = run_build(
+        arguments.image,
+        request,
+        slug_of(arguments.image.name),
+        arguments.out,
+        show,
+        backends=backends,
+    )
+    for warning in result.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    for output in result.files:
+        print(output.path)
+    return 0
+
+
+def printers(_arguments: argparse.Namespace, backends) -> int:
+    """List the printer ids.
+
+    Args:
+        _arguments: Unused.
+        backends: Engine and export modules, or None for the real ones.
+
+    Returns:
+        Exit status 0.
+    """
+    from relief_anything.build import Backends, load_backend
+
+    export = load_backend((backends or Backends()).export)
+    for printer in export.list_printers():
+        width, depth = printer.bed_mm
+        print(f"{printer.printer_id:20} {printer.vendor} {printer.name}", end="")
+        print(f" ({width:g} x {depth:g} mm)")
+    return 0
+
+
+def main(argv: list[str] | None = None, backends=None) -> int:
+    """Entry point of the ``relief-anything`` command.
+
+    Args:
+        argv: Arguments, default from the command line.
+        backends: Engine and export modules, for tests.
+
+    Returns:
+        Exit status: 0 success, 1 failed, 130 interrupted.
+    """
+    arguments = build_parser().parse_args(argv)
+    command = {"serve": serve, "build": build, "printers": printers}
+    from relief_anything.contracts import ReliefError  # numpy: after parsing
+
+    try:
+        return command[arguments.command](arguments, backends)
+    except ReliefError as error:
+        print(f"error: {error}", file=sys.stderr)
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+    except KeyboardInterrupt:
+        return 130
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
