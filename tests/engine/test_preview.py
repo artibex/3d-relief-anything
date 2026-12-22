@@ -1,11 +1,12 @@
 """Preview image and the height rules."""
-import io
+import io  # PNG bytes from memory
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 # shared drawings and requests
-from engine_helpers import RED, badge, request_for, save
+from engine_helpers import BLACK, BLUE, RED, badge, request_for, save
 from PIL import Image, ImageDraw
 
 from relief_anything import engine
@@ -58,6 +59,24 @@ def test_preview_shows_filament_colours(badge_png, variant):
     else:
         red = pixel(image, 0.5, 0.45)
         assert red[:3] == pytest.approx(RED, abs=8) and red[3] == 255
+
+
+@pytest.mark.parametrize("target", [BLACK, BLUE])
+def test_merged_colour_prints_in_the_chosen_entry(badge_png, target):
+    """The user decides, not the colour distance. Args: see fixtures."""
+    request = request_for(badge_png, long_sides_mm=(160.0,))
+    # palette entries closest to the two drawn colours
+    red, chosen = (min(request.palette, key=lambda entry, want=wanted: sum(
+        abs(a - b) for a, b in zip(entry.source_rgb, want, strict=True)))
+        for wanted in (RED, target))
+    merged = replace(chosen, merged_rgbs=(red.source_rgb,))
+    palette = tuple(merged if entry is chosen else entry
+                    for entry in request.palette if entry is not red)
+    image = decode(engine.render_preview(
+        badge_png, replace(request, palette=palette), "swap"))
+    # the former red square shows the filament it was merged into
+    wanted = tuple(int(chosen.filament_hex[i:i + 2], 16) for i in (1, 3, 5))
+    assert pixel(image, 0.5, 0.45)[:3] == wanted
 
 
 def test_preview_of_a_large_upload_is_limited(tmp_path):

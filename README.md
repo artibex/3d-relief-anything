@@ -157,7 +157,7 @@ make image smoke scan                   # container
 AGPL-3.0-or-later, see [LICENSE](LICENSE). The Bambu printer settings are derived
 from the profiles of [Bambu Studio](https://github.com/bambulab/BambuStudio)
 (AGPL-3.0); version and origin are recorded in
-`src/relief_anything/export/data/bambu/NOTICE`. The 3D view uses
+`src/relief_anything/export/resources/bambu/NOTICE`. The 3D view uses
 [three.js](https://threejs.org) (MIT), included with its licence.
 
 ## Deutsch

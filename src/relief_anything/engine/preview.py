@@ -31,6 +31,25 @@ class Job:
     scheme: Scheme  # classes of the variant
 
 
+def known_colours(palette: tuple) -> tuple:
+    """Image colours of every entry, colours merged into it included.
+
+    Args:
+        palette: PaletteColour tuple from base to top.
+
+    Returns:
+        (Lab colours, palette index of every colour); the entries' own
+        colours come first, in palette order.
+    """
+    colours = [colour.source_rgb for colour in palette]
+    owners = list(range(len(palette)))  # every entry owns its colour
+    for index, colour in enumerate(palette):  # then the merged ones
+        colours.extend(colour.merged_rgbs)
+        owners.extend([index] * len(colour.merged_rgbs))
+    pixels = np.array(colours, np.uint8).reshape(-1, 1, 3)  # an image column
+    return rgb_to_lab(pixels)[:, 0], np.array(owners)
+
+
 def shade_table(study: Study, palette: tuple) -> Shades:
     """Assign every colour of the image to a palette entry.
 
@@ -42,15 +61,14 @@ def shade_table(study: Study, palette: tuple) -> Shades:
         Shade table. Image colours that the user's palette does not
         contain go to the most similar entry, with all their shades.
     """
-    sources = np.array([c.source_rgb for c in palette], np.uint8)
-    mains = rgb_to_lab(sources.reshape(-1, 1, 3))[:, 0]  # palette in Lab
-    centres = [mains]  # every entry knows its own colour
-    owners = [np.arange(len(palette))]
+    known, known_owners = known_colours(palette)  # merged ones included
+    mains = known[:len(palette)]  # the entries' own colours
+    centres, owners = [known], [known_owners]  # certain from the start
     if study.mode != "photo":  # flat art: add metallic shades
         for group in colour_groups(study):  # same result as the analysis
-            nearest = np.linalg.norm(mains - group.centre, axis=1).argmin()
+            nearest = np.linalg.norm(known - group.centre, axis=1).argmin()
             centres.append(group.shades)  # all of them together
-            owners.append(np.full(len(group.shades), nearest))
+            owners.append(np.full(len(group.shades), known_owners[nearest]))
     return Shades(np.concatenate(centres).astype(np.float32),
                   np.concatenate(owners), mains)
 
