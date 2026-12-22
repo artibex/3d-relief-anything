@@ -1,0 +1,70 @@
+"""Shared state of the running service.
+
+Usage: ``services = request.app.state.services`` in a route.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass  # service record
+
+from fastapi import Request  # access from routes
+
+from relief_anything.build import Backends
+from relief_anything.web.errors import ApiError
+from relief_anything.web.jobs import JobManager, QuickRunner
+from relief_anything.web.settings import Settings
+from relief_anything.web.storage import Storage
+
+MEGABYTE = 1024 * 1024  # bytes per megabyte
+SECONDS_PER_HOUR = 3600  # retention is set in hours
+
+
+@dataclass
+class Services:
+    """Everything the routes work with."""
+
+    settings: Settings
+    backends: Backends
+    storage: Storage
+    jobs: JobManager
+    quick: QuickRunner
+
+    def cleanup(self) -> None:
+        """Remove expired and surplus data.
+
+        Returns:
+            Nothing.
+        """
+        self.storage.cleanup(
+            self.settings.retention_hours * SECONDS_PER_HOUR,
+            self.settings.data_max_mb * MEGABYTE,
+            self.jobs.active_folders(),
+        )
+        self.jobs.forget_removed()
+
+    def ensure_space(self) -> None:
+        """Make room before new data arrives.
+
+        Returns:
+            Nothing.
+
+        Raises:
+            ApiError: storage_full when running jobs hold all the space.
+        """
+        limit = self.settings.data_max_mb * MEGABYTE
+        if self.storage.total_bytes() < limit:
+            return
+        self.cleanup()
+        if self.storage.total_bytes() >= limit:
+            raise ApiError("storage_full")
+
+
+def services_of(request: Request) -> Services:
+    """Get the services of the application that serves a request.
+
+    Args:
+        request: Current request.
+
+    Returns:
+        The services.
+    """
+    return request.app.state.services

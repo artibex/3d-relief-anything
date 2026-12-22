@@ -1,0 +1,181 @@
+"""One ASGI layer around the app: sub path, origin check, limits, headers.
+
+Usage: ``app.add_middleware(GuardMiddleware, settings=settings)``.
+"""
+from __future__ import annotations
+
+import logging  # unexpected errors
+
+from starlette.datastructures import Headers, MutableHeaders  # header access
+from starlette.responses import RedirectResponse  # trailing slash
+
+from relief_anything.web import security
+from relief_anything.web.errors import ApiError, error_response
+from relief_anything.web.settings import Settings
+
+LOG = logging.getLogger("relief_anything")  # server log
+MEGABYTE = 1024 * 1024  # bytes per megabyte
+JSON_BODY_LIMIT = 64 * 1024  # largest settings body
+FORM_OVERHEAD = 64 * 1024  # multipart framing around the image
+UPLOAD_PATH = "/api/uploads"  # the only route with a large body
+READ_FACTOR = 10  # status polls are cheap, so they get more
+
+
+class GuardMiddleware:
+    """Refuses bad requests early and stamps security headers on answers."""
+
+    def __init__(self, app, settings: Settings) -> None:
+        """Wrap the application.
+
+        Args:
+            app: Inner ASGI application.
+            settings: Limits, proxies and sub path.
+
+        Returns:
+            Nothing.
+        """
+        self.app = app
+        self.settings = settings
+        self.changes = security.RateLimiter(settings.rate_per_minute)
+        self.reads = security.RateLimiter(settings.rate_per_minute * READ_FACTOR)
+
+    async def __call__(self, scope, receive, send) -> None:
+        """Handle one ASGI connection.
+
+        Args:
+            scope: Connection data.
+            receive: Incoming messages.
+            send: Outgoing messages.
+
+        Returns:
+            Nothing.
+        """
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def send_guarded(message) -> None:
+            """Add the security headers to the response start.
+
+            Args:
+                message: Outgoing ASGI message.
+
+            Returns:
+                Nothing.
+            """
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                headers = MutableHeaders(scope=message)
+                for name, value in security.SECURITY_HEADERS.items():
+                    headers[name] = value
+                # Answers of the API are private and change quickly.
+                is_api = scope["path"].startswith("/api/")
+                headers["cache-control"] = "no-store" if is_api else "no-cache"
+            await send(message)
+
+        refusal = self._route(scope) or self._refusal(scope)
+        if refusal:
+            await refusal(scope, receive, send_guarded)
+            return
+        try:
+            await self.app(scope, self._bounded(scope, receive), send_guarded)
+        except Exception:  # no traceback or path may reach the client
+            LOG.exception("request failed")
+            if started:
+                raise
+            await error_response("internal_error")(scope, receive, send_guarded)
+
+    def _route(self, scope) -> RedirectResponse | None:
+        """Remove the sub path from the request path.
+
+        Args:
+            scope: Connection data, changed in place.
+
+        Returns:
+            A redirect when the slash after the sub path is missing.
+        """
+        root = self.settings.root_path
+        if not root:
+            return None
+        # Relative URLs of the page need the slash.
+        if scope["path"] == root:
+            return RedirectResponse(f"{root}/", status_code=308)
+        # A proxy may or may not strip the prefix itself.
+        if scope["path"].startswith(f"{root}/"):
+            scope["path"] = scope["path"][len(root) :]
+            scope["raw_path"] = scope["path"].encode()
+        return None
+
+    def _body_limit(self, scope) -> int:
+        """Largest accepted body of a route.
+
+        Args:
+            scope: Connection data.
+
+        Returns:
+            Bytes.
+        """
+        if scope["path"] == UPLOAD_PATH:
+            return self.settings.max_upload_mb * MEGABYTE + FORM_OVERHEAD
+        return JSON_BODY_LIMIT
+
+    def _refusal(self, scope):
+        """Check rate, origin and announced size before anything is read.
+
+        Args:
+            scope: Connection data.
+
+        Returns:
+            Error response, or None to continue.
+        """
+        headers = Headers(scope=scope)
+        peer = (scope.get("client") or ("unknown", 0))[0]
+        trusted = self.settings.trusted_proxies
+        client = security.client_address(peer, headers, trusted)
+        changing = scope["method"] not in security.SAFE_METHODS
+        limiter = self.changes if changing else self.reads
+        # The page and its files are exempt, the API is not.
+        if scope["path"].startswith("/api/"):
+            wait = limiter.retry_after(client)
+            if wait:
+                retry = {"retry-after": str(wait)}
+                return error_response("rate_limited", headers=retry)
+        if not changing:
+            return None
+        host = security.request_host(peer, headers, trusted)
+        if security.is_cross_site(headers, host, self.settings.allowed_origins):
+            return error_response("forbidden_origin")
+        length = headers.get("content-length", "0")
+        if not length.isdigit() or int(length) > self._body_limit(scope):
+            return error_response("file_too_large")
+        return None
+
+    def _bounded(self, scope, receive):
+        """Count the body bytes, because Content-Length may be absent.
+
+        Args:
+            scope: Connection data.
+            receive: Original receiver.
+
+        Returns:
+            Receiver that raises ApiError beyond the limit.
+        """
+        limit = self._body_limit(scope)
+        received = 0
+
+        async def receive_bounded():
+            """Pass one message on while the total stays in bounds.
+
+            Returns:
+                The ASGI message.
+            """
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > limit:
+                raise ApiError("file_too_large")
+            return message
+
+        return receive_bounded
