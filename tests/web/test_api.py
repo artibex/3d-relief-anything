@@ -163,6 +163,14 @@ def test_upload_preview_build_and_download(client):
     assert client.get(f"/api/jobs/{job['job_id']}").status_code == 404
 
 
+def test_analysis_options_arrive_as_query_text(client):
+    """The page sends the options with the upload, as text."""
+    response = upload(client, max_colours="2", mode="flat", background="auto")
+    assert response.status_code == 201, response.text
+    assert len(response.json()["analysis"]["palette"]) == 2
+    assert error_code(upload(client, max_colours="1")) == "invalid_request"
+
+
 def test_health_config_printers_and_headers(client):
     """Meta routes answer; no documentation pages; strict headers everywhere."""
     assert client.get("/api/health").json()["engine"] is True

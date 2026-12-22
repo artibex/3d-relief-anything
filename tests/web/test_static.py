@@ -1,0 +1,64 @@
+"""The static page: complete translations, no inline code, local files only."""
+from __future__ import annotations
+
+import hashlib  # vendored files
+import re  # keys and references
+from pathlib import Path  # static folder
+
+import pytest  # parametrised languages
+
+from relief_anything.web.app import STATIC_DIR
+from relief_anything.web.errors import STATUS_BY_CODE
+
+KEY = re.compile(r"^  (\w+):", re.M)  # entries of a language file
+HTML = (STATIC_DIR / "index.html").read_text()
+
+
+def keys(language: str) -> list[str]:
+    """List the text keys of one language file."""
+    return KEY.findall((STATIC_DIR / "js" / "lang" / f"{language}.js").read_text())
+
+
+def test_both_languages_have_the_same_keys():
+    """No text is missing or doubled."""
+    german, english = keys("de"), keys("en")
+    assert sorted(german) == sorted(english)
+    assert len(german) == len(set(german)) > 100
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_every_used_key_exists(language):
+    """Keys of the page and of every error code of the server are translated."""
+    known = set(keys(language))
+    used = set(re.findall(r'data-i18n(?:-alt|-label)?="(\w+)"', HTML))
+    scripts = "".join(p.read_text() for p in (STATIC_DIR / "js").glob("*.js"))
+    used |= set(re.findall(r'\bt\("(\w+)"', scripts))
+    used |= {f"error_{code}" for code in STATUS_BY_CODE}
+    assert used - known == set()
+
+
+def test_page_has_no_inline_code_and_no_foreign_sources():
+    """The strict content security policy stays satisfiable."""
+    assert not re.search(r"<script(?![^>]*\ssrc=)", HTML)
+    assert not re.search(r"\sstyle=|\son\w+=|<style", HTML)
+    loaded = re.findall(r'(?:src|href)="([^"]+)"', HTML)
+    foreign = [url for url in loaded if url.startswith(("http", "//", "/"))]
+    assert foreign == ["https://github.com/artibex/3d-relief-anything"]
+
+
+def test_scripts_use_relative_urls_only():
+    """The page works under any sub path."""
+    for script in (STATIC_DIR / "js").rglob("*.js"):
+        text = script.read_text()
+        assert not re.search(r"""(fetch|request)\(\s*[`'"]/""", text), script.name
+        assert "https://" not in text, script.name
+
+
+def test_vendored_library_matches_its_record():
+    """three.js is unchanged and carries its licence."""
+    folder = Path(STATIC_DIR) / "vendor" / "three"
+    record = (folder / "VERSION.txt").read_text()
+    for name in ("three.core.min.js", "three.module.min.js"):
+        digest = hashlib.sha256((folder / name).read_bytes()).hexdigest()
+        assert f"{digest}  {name}" in record
+    assert "MIT License" in (folder / "LICENSE").read_text()

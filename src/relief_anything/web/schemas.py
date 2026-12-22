@@ -5,9 +5,9 @@ ReliefRequest of the contracts.
 """
 from __future__ import annotations
 
-from typing import Annotated, Literal  # bounded field types
+from typing import Annotated  # bounded field types
 
-from pydantic import BaseModel, ConfigDict, Field  # validation
+from pydantic import BaseModel, ConfigDict, Field, field_validator  # validation
 
 from relief_anything.contracts import (
     MAX_COLOURS,
@@ -107,9 +107,25 @@ class ReliefRequestIn(StrictModel):
 class AnalysisIn(StrictModel):
     """Options of a repeated colour analysis."""
 
-    max_colours: Literal[0, 2, 3, 4, 5, 6, 7, 8] = 0  # 0 = automatic
+    # A plain int, because query parameters arrive as text; 0 = automatic.
+    max_colours: Annotated[int, Field(ge=0, le=MAX_COLOURS)] = 0
     mode: ImageMode = "auto"
     background: BackgroundMode = "auto"
+
+    @field_validator("max_colours")
+    @classmethod
+    def refuse_one_colour(cls, value: int) -> int:
+        """A relief needs at least two colours.
+
+        Args:
+            value: Wished colour count.
+
+        Returns:
+            The value.
+        """
+        if 0 < value < MIN_COLOURS:
+            raise ValueError("use 0 or at least 2 colours")
+        return value
 
     def to_contract(self) -> AnalyzeOptions:
         """Convert to the shared type.
