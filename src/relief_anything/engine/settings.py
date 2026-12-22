@@ -44,9 +44,8 @@ SHADING_STEP_DELTA_E = 9.0  # step across a border that counts as soft
 NEUTRAL_CHROMA = 14.0  # below this a colour has no usable hue
 
 # --- flat art versus photo ------------------------------------------------
-PHOTO_BIN_STEP = 8.0  # Lab bin edge of the variety measure
-PHOTO_BINS_FOR_90 = 45  # more bins for 90 % of the pixels: a photo
-PHOTO_FLAT_SHARE = 0.75  # photos have fewer flat pixels than this
+PHOTO_SOFT_SHARE = 0.5  # gentle steps dominate the changes of a photo
+PHOTO_UNIFORM_SHARE = 0.6  # photos have fewer uniform pixels than this
 
 # --- classification and thin features -------------------------------------
 CORE_DELTA_E = 26.0  # certain pixels lie this close to their colour

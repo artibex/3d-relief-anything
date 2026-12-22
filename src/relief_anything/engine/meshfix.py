@@ -323,6 +323,8 @@ def separate_touching_copies(vertices: np.ndarray,
         others = np.unique(faces[table[vertex]])  # fan including itself
         others = others[others != vertex]  # only the neighbours
         direction = vertices[others].mean(axis=0) - vertices[vertex]
+        if np.hypot(*direction[:2]):  # sideways: flat tops stay flat
+            direction[2] = 0.0
         length = np.linalg.norm(direction)  # into its own column
         if length:  # a degenerate fan stays where it is
             moved[vertex] = vertices[vertex] + (
@@ -368,12 +370,31 @@ def harden_for_stl(vertices: np.ndarray, faces: np.ndarray) -> tuple:
     return vertices, faces
 
 
-def finished_mesh(vertices: np.ndarray, faces: np.ndarray) -> tuple:
+def snap_to_planes(vertices: np.ndarray, planes: tuple) -> np.ndarray:
+    """Put vertices back onto the flat levels they belong to.
+
+    Args:
+        vertices: (N, 3), changed in place.
+        planes: Heights of the flat surfaces.
+
+    Returns:
+        The vertices. Simplifying moves points by a few micrometres,
+        which would tilt flat tops and make neighbouring parts overlap.
+    """
+    z = vertices[:, 2]  # view on the heights
+    for plane in planes:  # few levels, many vertices
+        z[np.abs(z - plane) <= SIMPLIFY_MM] = plane
+    return vertices
+
+
+def finished_mesh(vertices: np.ndarray, faces: np.ndarray,
+                  planes: tuple = (0.0,)) -> tuple:
     """Full cleanup of one boolean result.
 
     Args:
         vertices: (N, 3) float64.
         faces: (M, 3).
+        planes: Heights of the flat surfaces.
 
     Returns:
         (vertices, faces).
@@ -381,7 +402,8 @@ def finished_mesh(vertices: np.ndarray, faces: np.ndarray) -> tuple:
     plain = Manifold(Mesh64(np.array(vertices, np.float64),
                             np.array(faces, np.uint64)))  # no face ids
     mesh = plain.simplify(SIMPLIFY_MM).to_mesh64()  # collapse tiny edges
-    xyz = np.array(np.asarray(mesh.vert_properties)[:, :3], np.float64)
+    xyz = snap_to_planes(np.array(
+        np.asarray(mesh.vert_properties)[:, :3], np.float64), planes)
     tris = np.array(mesh.tri_verts, np.int64)
     xyz, tris = weld(xyz, tris)  # near points
     tris, _ = clean_slivers(xyz, tris)  # collinear slivers

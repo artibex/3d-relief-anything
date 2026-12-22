@@ -8,35 +8,60 @@ import numpy as np  # clustering maths
 
 from relief_anything.engine import settings  # thresholds
 from relief_anything.engine.colour import nearest_centre
-from relief_anything.engine.palette import ColourGroup, flat_pixels
+from relief_anything.engine.palette import ColourGroup
 
+UNIFORM_DELTA_E = 1.0  # smaller steps: the same colour
+SOFT_DELTA_E = 8.0  # steps below this are gentle changes
+SHARP_DELTA_E = 15.0  # steps above this are edges of a drawing
 SAMPLE_LIMIT = 60_000  # pixels used to fit the photo colours
 KMEANS_ROUNDS = 25  # fixed number of refinement rounds
 GOOD_ERROR_DELTA_E = 9.0  # mean distance that needs no further colour
 AUTO_MAX_PHOTO_COLOURS = 6  # beyond this the print gets busy
 
 
+def largest_steps(lab: np.ndarray) -> np.ndarray:
+    """Largest colour step from every pixel to its four neighbours.
+
+    Args:
+        lab: Image in Lab.
+
+    Returns:
+        Float32 array of Lab distances.
+    """
+    steps = np.zeros(lab.shape[:2], np.float32)  # result
+    down = np.linalg.norm(lab[1:] - lab[:-1], axis=2)  # vertical steps
+    right = np.linalg.norm(lab[:, 1:] - lab[:, :-1], axis=2)  # horizontal
+    steps[1:] = down  # each step counts for both of its pixels
+    steps[:-1] = np.maximum(steps[:-1], down)
+    steps[:, 1:] = np.maximum(steps[:, 1:], right)
+    steps[:, :-1] = np.maximum(steps[:, :-1], right)
+    return steps
+
+
 def detect_mode(lab: np.ndarray, inside: np.ndarray) -> str:
     """Decide between flat art and photo by measurement.
+
+    Flat art consists of uniform areas with sharp edges; in a photo the
+    colour changes a little almost everywhere and sharp edges are rare.
 
     Args:
         lab: Image in Lab, denoised.
         inside: Material mask.
 
     Returns:
-        ``photo`` for many colours and few flat areas, else ``flat``.
+        ``photo`` or ``flat``.
     """
-    pixels = lab[inside]  # material only
-    if not len(pixels):  # empty images are handled elsewhere
+    steps = largest_steps(lab)[inside]  # material only
+    if not len(steps):  # empty images are handled elsewhere
         return "flat"
-    bins = np.floor(pixels / settings.PHOTO_BIN_STEP).astype(np.int64) + 32
-    keys = (bins[:, 0] << 16) | (bins[:, 1] << 8) | bins[:, 2]
-    counts = np.sort(np.unique(keys, return_counts=True)[1])[::-1]
-    needed = int(np.searchsorted(np.cumsum(counts), 0.9 * len(pixels))) + 1
-    flat_share = float(flat_pixels(lab, inside)[inside].mean())
-    varied = needed > settings.PHOTO_BINS_FOR_90  # many distinct colours
-    return "photo" if varied and flat_share < settings.PHOTO_FLAT_SHARE \
-        else "flat"
+    uniform = float((steps < UNIFORM_DELTA_E).mean())  # flat areas
+    soft = float(((steps >= UNIFORM_DELTA_E)
+                  & (steps < SOFT_DELTA_E)).sum())  # gentle changes
+    sharp = float((steps > SHARP_DELTA_E).sum())  # real edges
+    gentle = soft / max(soft + sharp, 1.0)  # share of the changes
+    photographic = (gentle > settings.PHOTO_SOFT_SHARE
+                    and uniform < settings.PHOTO_UNIFORM_SHARE)
+    return "photo" if photographic else "flat"
 
 
 def smooth_image(rgb: np.ndarray, mode: str) -> np.ndarray:

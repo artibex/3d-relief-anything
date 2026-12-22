@@ -130,7 +130,7 @@ def finish_arrays(arrays: tuple) -> tuple:
     """Clean one mesh; module level so a process pool can call it.
 
     Args:
-        arrays: (vertices, faces).
+        arrays: (vertices, faces, flat heights).
 
     Returns:
         (vertices, faces).
@@ -149,7 +149,8 @@ def build_plate(task: GeometryTask) -> PlateModel:
     """
     limit_threads(task.workers)  # no oversubscription
     solids = plate_solids(task)  # boolean results
-    arrays = [solid_arrays(solid) for _, solid in solids]  # plain data
+    planes = (0.0, *task.plan.tops)  # the flat surfaces of the model
+    arrays = [(*solid_arrays(solid), planes) for _, solid in solids]
     meshes = process_map(finish_arrays, arrays, task.workers)  # cleanup
     parts = []  # finished parts
     for (filament, _), (vertices, faces) in zip(solids, meshes, strict=True):
