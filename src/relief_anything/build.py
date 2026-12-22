@@ -136,6 +136,7 @@ def build_one(report: ProgressCallback, job: VariantJob) -> BuildResult:
         job.image_path, job.request, job.variant, model_progress, workers=job.workers
     )
     report(MODEL_SHARE, f"{job.variant}:files")
+    # Notes of the engine become warnings of the job.
     result = BuildResult(warnings=list(model.notes))
     # Too large plates are still written, so the user can rescale or split them.
     fits = all(
@@ -156,6 +157,7 @@ def build_one(report: ProgressCallback, job: VariantJob) -> BuildResult:
             raise
         return BuildResult(warnings=[f"plate_too_small_{job.variant}"])
     if job.after_variant:
+        # The web server derives its 3D model from the same data.
         job.after_variant(model, job.out_dir)
     report(1.0, f"{job.variant}:done")
     return result
@@ -231,6 +233,7 @@ def _run_with_fallback(
         return _run_jobs(jobs, processes, variants_mb, progress)
     except ReliefError as error:
         careful = processes == 1 and all(job.workers == 1 for job in jobs)
+        # Only a memory failure can be cured by running more carefully.
         if error.code != "memory_limit" or careful:
             raise
     careful_jobs = [replace(job, workers=1) for job in jobs]
@@ -269,6 +272,7 @@ def run_build(
     settings = settings or Settings.from_env()
     backends = backends or Backends()
     engine = load_backend(backends.engine)
+    # Fail before any work when a package is missing.
     export = load_backend(backends.export)
     progress(0.0, "analyse")
     warnings: list[str] = []
@@ -277,6 +281,7 @@ def run_build(
         options = AnalyzeOptions(mode=request.mode, background=request.background)
         analysis = engine.analyze_image(image_path, options)
         request = replace(request, palette=analysis.palette)
+        # The user did not see these warnings in a preview.
         warnings.extend(analysis.warnings)
     printer = export.get_printer(request.printer_id, request.bed_mm)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -292,6 +297,7 @@ def run_build(
         settings.variant_memory_mb,
         len(request.long_sides_mm),
     )
+    # One job per variant, each with its own share of the cores.
     jobs = [
         VariantJob(
             image_path,
@@ -309,6 +315,7 @@ def run_build(
     result = BuildResult(warnings=warnings)
     for part in _run_with_fallback(jobs, processes, memory_mb, progress):
         result.files.extend(part.files)
+        # Request order, not completion order.
         result.warnings.extend(part.warnings)
     if not result.files:
         raise ReliefError("plate_too_small", "no variant fits this printer")

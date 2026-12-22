@@ -22,5 +22,6 @@ def test_example_passes_the_checks_and_renders(path):
     content = path.read_bytes()
     assert sniff_kind(content) == "svg"
     check_svg(content)
+    # Render like the engine would.
     png = bytes(resvg_py.svg_to_bytes(svg_string=content.decode(), width=200))
     assert png.startswith(b"\x89PNG") and len(png) > 1000

@@ -36,6 +36,7 @@ class Settings:
     preview_queue: int = 8
     preview_timeout_s: int = 60
     preview_memory_mb: int = 1536
+    # Housekeeping, rate limit and reverse proxy.
     retention_hours: int = 24
     data_max_mb: int = 2048
     cleanup_interval_s: int = 300
@@ -59,10 +60,12 @@ class Settings:
         environ = os.environ if environ is None else environ
         values = {}
         for item in fields(cls):
+            # The variable name mirrors the field name.
             name = PREFIX + item.name.upper()
             raw = environ.get(name, "").strip()
             if raw:
                 values[item.name] = _parse(name, item.name, raw, item.default)
+        # Unset fields keep their defaults.
         return cls(**values)
 
 
@@ -84,6 +87,7 @@ def _parse(variable: str, field_name: str, raw: str, default: object) -> object:
     if isinstance(default, int):
         minimum = 0 if field_name in ZERO_ALLOWED else 1
         if not raw.isdigit() or int(raw) < minimum:
+            # The message names the variable for the operator.
             raise ValueError(f"{variable} must be a whole number >= {minimum}")
         return int(raw)
     if isinstance(default, Path):

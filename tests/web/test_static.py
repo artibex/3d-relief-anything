@@ -32,6 +32,7 @@ def test_every_used_key_exists(language):
     known = set(keys(language))
     used = set(re.findall(r'data-i18n(?:-alt|-label)?="(\w+)"', HTML))
     scripts = "".join(p.read_text() for p in (STATIC_DIR / "js").glob("*.js"))
+    # Error texts are looked up by code at run time.
     used |= set(re.findall(r'\bt\("(\w+)"', scripts))
     used |= {f"error_{code}" for code in STATUS_BY_CODE}
     assert used - known == set()
@@ -42,6 +43,7 @@ def test_page_has_no_inline_code_and_no_foreign_sources():
     assert not re.search(r"<script(?![^>]*\ssrc=)", HTML)
     assert not re.search(r"\sstyle=|\son\w+=|<style", HTML)
     loaded = re.findall(r'(?:src|href)="([^"]+)"', HTML)
+    # Absolute URLs would break under a sub path.
     foreign = [url for url in loaded if url.startswith(("http", "//", "/"))]
     assert foreign == ["https://github.com/artibex/3d-relief-anything"]
 
@@ -51,6 +53,7 @@ def test_scripts_use_relative_urls_only():
     for script in (STATIC_DIR / "js").rglob("*.js"):
         text = script.read_text()
         assert not re.search(r"""(fetch|request)\(\s*[`'"]/""", text), script.name
+        # Nothing is loaded from a CDN.
         assert "https://" not in text, script.name
 
 
@@ -59,6 +62,7 @@ def test_vendored_library_matches_its_record():
     folder = Path(STATIC_DIR) / "vendor" / "three"
     record = (folder / "VERSION.txt").read_text()
     for name in ("three.core.min.js", "three.module.min.js"):
+        # The record names the hash of the upstream file.
         digest = hashlib.sha256((folder / name).read_bytes()).hexdigest()
         assert f"{digest}  {name}" in record
     assert "MIT License" in (folder / "LICENSE").read_text()

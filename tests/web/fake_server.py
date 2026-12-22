@@ -27,6 +27,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="web interface with fakes")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data-dir", type=Path, required=True)
+    # Both options come from the caller.
     arguments = parser.parse_args()
     # Browser checks click quickly, so the rate limit is generous here.
     settings = Settings(data_dir=arguments.data_dir, rate_per_minute=1000)
@@ -35,4 +36,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # Blocks until terminated.
     main()

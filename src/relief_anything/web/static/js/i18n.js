@@ -3,6 +3,7 @@ import de from "./lang/de.js";
 import en from "./lang/en.js";
 
 const DICTIONARIES = { de, en };
+// The explicit choice is remembered in this browser.
 const STORAGE_KEY = "relief-language";
 const listeners = [];
 
@@ -10,13 +11,16 @@ const listeners = [];
 function storedLanguage() {
   try {
     return localStorage.getItem(STORAGE_KEY);
+  // Blocked storage is not an error.
   } catch {
     return null;
   }
 }
 
 function preferredLanguage() {
+  // An earlier click on the switch.
   const stored = storedLanguage();
+  // The stored choice beats the browser setting.
   if (stored in DICTIONARIES) return stored;
   // German for every German variant, English for everyone else.
   return (navigator.language || "").toLowerCase().startsWith("de") ? "de" : "en";
@@ -25,6 +29,7 @@ function preferredLanguage() {
 let language = preferredLanguage();
 
 export const currentLanguage = () => language;
+// Lets callers fall back for unknown codes.
 export const hasText = (key) => key in DICTIONARIES[language];
 
 // Translate a key and fill {placeholders}.
@@ -43,12 +48,15 @@ export function codeText(kind, code, values = {}) {
 export function translatePage(root = document) {
   document.documentElement.lang = language;
   root.querySelectorAll("[data-i18n]").forEach((element) => {
+    // Plain text content of marked elements.
     element.textContent = t(element.dataset.i18n);
   });
   root.querySelectorAll("[data-i18n-alt]").forEach((element) => {
     element.alt = t(element.dataset.i18nAlt);
   });
+  // Lists and canvases get their names here.
   root.querySelectorAll("[data-i18n-label]").forEach((element) => {
+    // Accessible names are translated as well.
     element.setAttribute("aria-label", t(element.dataset.i18nLabel));
   });
   document.querySelectorAll("[data-language]").forEach((button) => {
@@ -61,9 +69,11 @@ export const onLanguageChange = (listener) => listeners.push(listener);
 
 export function setLanguage(next) {
   if (!(next in DICTIONARIES)) return;
+  // Only known languages reach this point.
   language = next;
   try {
     localStorage.setItem(STORAGE_KEY, next);
+  // Private mode: nothing to remember.
   } catch {
     // Without storage the choice lasts until the page is closed.
   }

@@ -10,10 +10,14 @@ from fastapi.responses import FileResponse  # downloads
 from relief_anything.contracts import VARIANTS
 from relief_anything.web.errors import ApiError
 from relief_anything.web.jobs import Job
+
+# The 3D model route serves these files.
 from relief_anything.web.model3d import viewer_path
 from relief_anything.web.routes_uploads import checked_request, upload_image
 from relief_anything.web.schemas import JobIn
 from relief_anything.web.services import services_of
+
+# Name of the archive the build writes.
 from relief_anything.web.tasks import ARCHIVE_NAME
 
 router = APIRouter(prefix="/api/jobs")
@@ -36,6 +40,7 @@ def _finished_job(request: Request, job_id: str) -> Job:
     job = services_of(request).jobs.get(job_id)
     if job.state != "done":
         raise ApiError("job_not_finished")
+    # Only complete results are downloadable.
     return job
 
 
@@ -53,6 +58,7 @@ def create_job(request: Request, body: JobIn) -> dict:
     services = services_of(request)
     image, name = upload_image(services, body.upload_id)
     relief = checked_request(services, body.request)
+    # Refuse early, before anything is copied.
     services.jobs.check_capacity()
     services.ensure_space()
     job = services.jobs.submit(image, name, relief)
@@ -118,6 +124,7 @@ def download_file(request: Request, job_id: str, index: int) -> FileResponse:
     job = _finished_job(request, job_id)
     if not 0 <= index < len(job.files):
         raise ApiError("not_found")
+    # The stored name comes from the server, never from the request.
     entry = job.files[index]
     path = job.folder / "out" / entry["file"]
     return FileResponse(path, filename=entry["name"], media_type=BINARY)

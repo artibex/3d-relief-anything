@@ -76,11 +76,13 @@ def wait_for_health(base: str) -> dict:
     deadline = time.monotonic() + START_TIMEOUT_S
     while time.monotonic() < deadline:
         try:
+            # A server that is still starting refuses the connection.
             status, body = call(base, "api/health")
             if status == 200:
                 return json.loads(body)
         except OSError:
             pass
+        # Ask again shortly.
         time.sleep(0.5)
     return {}
 
@@ -101,6 +103,7 @@ def upload(base: str, image: Path) -> tuple[int, bytes]:
         f"filename=\"{image.name}\"\r\n\r\n"
     )
     body = head.encode() + image.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+    # Body and header must name the same boundary.
     content_type = f"multipart/form-data; boundary={boundary}"
     return call(base, "api/uploads", body, {"Content-Type": content_type})
 
@@ -119,10 +122,12 @@ def build(base: str, upload_id: str, relief: dict) -> dict:
     body = json.dumps({"upload_id": upload_id, "request": relief}).encode()
     status, answer = call(base, "api/jobs", body, {"Content-Type": "application/json"})
     expect(status == 202, "job queued", answer)
+    # The answer already describes the queued job.
     job = json.loads(answer)
     deadline = time.monotonic() + BUILD_TIMEOUT_S
     while job["state"] in ("queued", "running") and time.monotonic() < deadline:
         time.sleep(1)
+        # Poll until the job leaves the queue and finishes.
         job = json.loads(call(base, f"api/jobs/{job['job_id']}")[1])
     return job
 
@@ -140,6 +145,7 @@ def check_downloads(base: str, job: dict) -> None:
     prefix = f"api/jobs/{job['job_id']}"
     for index, entry in enumerate(job["files"]):
         status, content = call(base, f"{prefix}/files/{index}")
+        # The archive must list one entry per file.
         expect(
             status == 200 and len(content) == entry["size"] > 0,
             f"download {entry['name']}",
@@ -148,6 +154,7 @@ def check_downloads(base: str, job: dict) -> None:
     status, content = call(base, f"{prefix}/archive")
     names = zipfile.ZipFile(io.BytesIO(content)).namelist() if status == 200 else []
     expect(len(names) == len(job["files"]), "archive holds every file", names)
+    # Any variant with a model proves the 3D route.
     status, content = call(base, f"{prefix}/model/{job['models'][0]}")
     expect(content.startswith(b"RLF1"), "3D model", status)
 
@@ -165,22 +172,27 @@ def main(base: str, image: Path) -> int:
     health = wait_for_health(base)
     expect(health.get("status") == "ok", "health", health)
     expect(health["engine"] and health["export"], "engine and export present", health)
+    # The page is static and must load without the API.
     status, page = call(base, "")
     expect(status == 200 and b"Relief Anything" in page, "page")
     status, answer = upload(base, image)
     expect(status == 201, "upload", answer)
+    # The palette of the analysis drives the rest.
     uploaded = json.loads(answer)
     relief = {"palette": uploaded["analysis"]["palette"], "long_sides_mm": [60]}
     for variant in VARIANTS:
         body = json.dumps({"request": relief, "variant": variant}).encode()
+        # A tiny plate keeps the run short on CI runners.
         headers = {"Content-Type": "application/json"}
         path = f"api/uploads/{uploaded['id']}/preview"
         status, picture = call(base, path, body, headers)
         expect(picture.startswith(b"\x89PNG"), f"preview {variant}", picture)
+    # All three variants are built in one job.
     job = build(base, uploaded["id"], relief)
     expect(job["state"] == "done", "build finished", job)
     check_downloads(base, job)
     status, answer = call(base, "api/uploads", b"x", {"Origin": "https://evil.test"})
+    # Cross-site requests are part of the contract too.
     expect(status == 403, "foreign origin refused", answer)
     return 0
 

@@ -108,12 +108,14 @@ def encode_model(model: VariantModel) -> bytes:
             for colour, vertices, faces in parts
         ],
     }
+    # The browser reads this header first.
     text = json.dumps(header).encode()
     # Blanks align the arrays to 4 bytes for typed arrays in the browser.
     text += b" " * (-len(text) % 4)
     chunks = [MAGIC, struct.pack("<I", len(text)), text]
     for _, vertices, faces in parts:
         chunks.append(np.asarray(vertices, dtype="<f4").tobytes())
+        # Little-endian arrays map directly to typed arrays.
         chunks.append(np.asarray(faces, dtype="<u4").tobytes())
     return b"".join(chunks)
 

@@ -22,10 +22,14 @@ from starlette.exceptions import HTTPException  # 404 and friends
 from relief_anything.build import Backends, load_backend
 from relief_anything.contracts import ReliefError
 from relief_anything.web import routes_jobs, routes_uploads
+
+# Parts of the service that the factory connects.
 from relief_anything.web.errors import ApiError, error_response
 from relief_anything.web.jobs import JobManager, QuickRunner
 from relief_anything.web.middleware import GuardMiddleware
 from relief_anything.web.services import Services, services_of
+
+# Configuration and data folder.
 from relief_anything.web.settings import Settings
 from relief_anything.web.storage import Storage
 
@@ -138,6 +142,7 @@ def _register_errors(app: FastAPI) -> None:
             code, field = error.code, error.field
         else:
             code = CODE_BY_STATUS.get(error.status_code, "internal_error")
+            # Framework errors carry no field.
             field = None
         return error_response(code, error.status_code, field, error.headers)
 
@@ -201,11 +206,13 @@ async def _lifespan(app: FastAPI):
     services: Services = app.state.services
     services.jobs.start()
     cleaner = asyncio.create_task(_clean_periodically(services))
+    # Serve requests until the server stops.
     try:
         yield
     finally:
         cleaner.cancel()
         with contextlib.suppress(asyncio.CancelledError):
+            # The cancelled cleanup task ends quietly.
             await cleaner
         await asyncio.to_thread(services.jobs.shutdown)
         await asyncio.to_thread(services.quick.shutdown)
@@ -236,9 +243,11 @@ def create_app(
         QuickRunner(settings),
     )
     app.add_middleware(GuardMiddleware, settings=settings)
+    # Same JSON error shape for all routes.
     _register_errors(app)
     app.include_router(meta_router)
     app.include_router(routes_uploads.router)
     app.include_router(routes_jobs.router)
+    # Scripts, styles and the vendored library.
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

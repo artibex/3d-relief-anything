@@ -105,4 +105,5 @@ def available_memory_mb(
     used = _read_text(root / "memory.current")
     if limit.isdigit() and used.isdigit():
         candidates.append(max(0, int(limit) - int(used)) // MEGABYTE)
+    # The tighter of both figures counts.
     return min(candidates) if candidates else None

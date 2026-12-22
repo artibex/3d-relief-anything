@@ -85,10 +85,12 @@ def make_logo(path: Path) -> Path:
     image = Image.new("RGBA", (600, 600), (0, 0, 0, 0))
     pen = ImageDraw.Draw(image)
     pen.ellipse((30, 30, 570, 570), fill=(20, 40, 120))
+    # Shapes in clearly different colours.
     pen.polygon([(300, 90), (500, 430), (100, 430)], fill=(250, 196, 0))
     pen.rectangle((230, 300, 370, 430), fill=(240, 240, 240))
     pen.ellipse((270, 190, 330, 250), fill=(200, 30, 30))
     image.save(path)
+    # The caller uploads this file.
     return path
 
 
@@ -104,6 +106,7 @@ def start_server(data_dir: Path) -> tuple[subprocess.Popen, str]:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
+    # The server runs like a user would run it.
     command = [sys.executable, str(SERVER), "--port", str(port)]
     process = subprocess.Popen([*command, "--data-dir", str(data_dir)])  # noqa: S603
     url = f"http://127.0.0.1:{port}/"
@@ -133,6 +136,7 @@ def tab_to(page, selector: str) -> None:
     for _ in range(MAX_TABS):
         if page.evaluate("s => document.activeElement?.matches(s) ?? false", selector):
             return
+        # Walk the tab order.
         page.keyboard.press("Tab")
     raise AssertionError(f"not reachable by keyboard: {selector}")
 
@@ -154,6 +158,7 @@ class Run:
         self.page, self.name, self.out = page, name, out
         self.errors: list[str] = []
         self.findings: list[str] = []
+        # Worst values over all states.
         self.lowest, self.smallest = 99.0, 999.0
         page.on("console", self._on_console)
         page.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -199,10 +204,12 @@ class Run:
         self.page.wait_for_timeout(300)
         audit = self.page.evaluate(AUDIT)
         self.lowest = min(self.lowest, audit["lowest"])
+        # Collect what breaks the rules.
         self.smallest = min(self.smallest, audit["smallest"])
         for text in audit["problems"] + audit["small"]:
             self.findings.append(f"{step}: {text}")
         if audit["overflow"] > 0:
+            # Horizontal scrolling would hide content.
             self.findings.append(f"{step}: overflows by {audit['overflow']} px")
         path = self.out / f"{self.name}-{step}.png"
         # CSS pixels keep tall pages below the texture limit of software GL.
@@ -221,22 +228,27 @@ class Run:
         page = self.page
         page.goto(url)
         page.wait_for_selector("#printer option", state="attached")
+        # Step 1 before any input.
         self.check("1-choose")
         tab_to(page, "#choose-file")
         page.keyboard.press("Enter")
         for _ in range(50):
+            # The chooser event arrives shortly after the key.
             if self.choosers:
                 break
             page.wait_for_timeout(100)
         assert self.choosers, "Enter did not open the file chooser"
+        # Choosing the file starts the upload.
         self.choosers[0].set_files(logo)
         page.wait_for_selector("#image-after[src]")
         page.wait_for_function("() => document.activeElement?.id === 'heading-2'")
         self.check("2-colours")
+        # What is visible without scrolling.
         self.check("2-window", full_page=False)
         self._adjust()
         tab_to(page, "#start-build")
         page.keyboard.press("Enter")
+        # The fake build takes a few seconds.
         page.wait_for_selector("#result-box:not([hidden])", timeout=60_000)
         self.check("3-download")
         self._download()
@@ -253,6 +265,7 @@ class Run:
         page.keyboard.press("ArrowDown")
         assert page.is_checked("#preview-parts")
         count = page.locator("#colour-list > li").count()
+        # Reorder with a button.
         tab_to(page, "button[id$='-down']:not([disabled])")
         moved = page.evaluate("document.activeElement.id")
         page.keyboard.press("Enter")
@@ -261,10 +274,12 @@ class Run:
         assert focused.split("-")[1] == moved.split("-")[1], (moved, focused)
         tab_to(page, "#colour-list button[aria-label$='…']")
         page.keyboard.press("Enter")
+        # Merging removes one entry.
         assert page.locator("#colour-list > li").count() == count - 1
         tab_to(page, "#size-200")
         page.keyboard.press("Space")
         tab_to(page, "summary")
+        # Opens the advanced settings.
         page.keyboard.press("Enter")
         page.wait_for_selector("#image-after[src]")
         page.wait_for_timeout(1500)
@@ -279,14 +294,17 @@ class Run:
         page = self.page
         tab_to(page, "#download-all")
         with page.expect_download() as download:
+            # Keyboard download of the archive.
             page.keyboard.press("Enter")
         assert download.value.suggested_filename == "logo_all.zip"
         tab_to(page, "#viewer-choices button")
         page.keyboard.press("Enter")
+        # The canvas appears with the model.
         page.wait_for_selector("#viewer-stage:not([hidden])")
         tab_to(page, "#viewer-canvas")
         for key in ("ArrowRight", "ArrowDown", "+"):
             page.keyboard.press(key)
+        # Turned, tilted and zoomed.
         self.check("3-viewer")
         page.locator("#viewer-canvas").screenshot(path=self.out / f"{self.name}-3d.png")
         # The language switch rewrites static and generated texts.
@@ -294,6 +312,7 @@ class Run:
         assert page.inner_text("#heading-3") == "Download"
         self.check("3-english")
         page.click("[data-language='de']")
+        # And back to German.
         assert page.inner_text("#heading-3") == "Herunterladen"
 
 
@@ -312,20 +331,24 @@ def without_webgl(browser_type, launch: dict, url: str, logo: Path) -> list[str]
     browser = browser_type.launch(**launch, args=["--disable-3d-apis"])
     page = browser.new_page(locale="en-GB")
     errors: list[str] = []
+    # A script error would break the downloads.
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
     page.wait_for_selector("#printer option", state="attached")
     page.set_input_files("#file-input", logo)
+    # Same flow with the mouse.
     page.wait_for_selector("#image-after[src]")
     page.click("#start-build")
     page.wait_for_selector("#result-box:not([hidden])", timeout=60_000)
     page.click("#viewer-choices button")
+    # The page explains why there is no 3D.
     page.wait_for_function(
         "() => document.getElementById('viewer-state').textContent.includes('WebGL')"
     )
     if not page.is_hidden("#viewer-stage"):
         errors.append("viewer stage visible without WebGL")
     browser.close()
+    # An empty list means the fallback works.
     return errors
 
 
@@ -338,6 +361,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="browser check of the interface")
     parser.add_argument("--out", type=Path, required=True, help="screenshot folder")
     parser.add_argument("--chromium", help="path of an installed Chromium")
+    # Screenshots go where the caller wants.
     arguments = parser.parse_args()
     arguments.out.mkdir(parents=True, exist_ok=True)
     launch = {"executable_path": arguments.chromium} if arguments.chromium else {}
@@ -368,19 +392,23 @@ def main() -> int:
                     f"{name}: contrast >= {run.lowest:.1f}, text >= {run.smallest:.1f}"
                     f" px, {len(run.findings)} findings, {len(run.errors)} errors"
                 )
+                # Print every finding for the report.
                 for line in run.findings + run.errors:
                     print(f"  {line}")
                 failed = failed or bool(run.findings or run.errors)
                 context.close()
+            # The WebGL check starts its own browser.
             browser.close()
             errors = without_webgl(playwright.chromium, launch, url, logo)
             print(f"without WebGL: {len(errors)} errors {errors}")
             failed = failed or bool(errors)
         finally:
+            # The server must end with the check.
             process.terminate()
             process.wait(20)
     return int(failed)
 
 
 if __name__ == "__main__":
+    # Exit status for CI.
     sys.exit(main())

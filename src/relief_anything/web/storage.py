@@ -101,6 +101,7 @@ class Storage:
         item_id = secrets.token_urlsafe(16)
         folder = self.root / area / item_id
         folder.mkdir()
+        # The id is all a client ever learns.
         return item_id, folder
 
     def find(self, area: str, item_id: str) -> Path:
@@ -121,6 +122,7 @@ class Storage:
             folder = self.root / area / item_id
             if folder.is_dir():
                 return folder
+        # Same answer for a bad and an unknown id.
         raise ApiError("not_found")
 
     def remove(self, folder: Path) -> None:
@@ -174,10 +176,12 @@ class Storage:
         now = time.time() if now is None else now
         entries = []
         for area in AREAS:
+            # Uploads and jobs share one size budget.
             for folder in (self.root / area).iterdir():
                 if folder in protected:
                     continue
                 try:
+                    # A folder removed meanwhile is skipped.
                     entries.append((folder.stat().st_mtime, folder))
                 except OSError:
                     continue
@@ -188,6 +192,7 @@ class Storage:
             if now - modified <= max_age_s and total <= max_bytes:
                 break
             total -= folder_size(folder)
+            # Its bytes no longer count.
             self.remove(folder)
             removed += 1
         return removed

@@ -20,6 +20,8 @@ from relief_anything.contracts import (
     VariantId,
 )
 from relief_anything.web.model3d import viewer_path, write_viewer_file
+
+# Limits for the build.
 from relief_anything.web.settings import Settings
 
 STEM = "relief"  # start of every stored file name; never user text
@@ -98,6 +100,7 @@ def _write_archive(job_dir: Path, files: list[OutputFile], slug: str) -> None:
     with zipfile.ZipFile(job_dir / ARCHIVE_NAME, "w") as archive:
         for output in files:
             packed = output.path.suffix in PACKED_SUFFIXES
+            # Compressing a 3MF again gains nothing.
             method = zipfile.ZIP_STORED if packed else zipfile.ZIP_DEFLATED
             name = download_name(slug, output.path.name)
             archive.write(output.path, name, compress_type=method)
@@ -145,6 +148,7 @@ def build_task(
         raise ReliefError("internal_error", "export wrote outside the job folder")
     report(BUILD_SHARE, "archive")
     _write_archive(job_dir, result.files, slug)
+    # Plain records travel back to the server process.
     files = [
         {
             "file": output.path.name,

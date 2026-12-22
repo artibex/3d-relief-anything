@@ -44,6 +44,7 @@ def load_image(path: Path) -> np.ndarray:
         png = resvg_py.svg_to_bytes(svg_string=path.read_text(), width=600)
         source = io.BytesIO(bytes(png))
     else:
+        # Pillow reads raster files directly.
         source = path
     with Image.open(source) as image:
         return np.asarray(image.convert("RGBA")).copy()
@@ -58,10 +59,12 @@ def _fault() -> None:
     fault = os.environ.get("FAKE_ENGINE_FAULT", "")
     pid_dir = os.environ.get("FAKE_ENGINE_PID_DIR")
     if pid_dir:
+        # Tests look for this process later.
         (Path(pid_dir) / f"worker-{os.getpid()}").touch()
     if fault == "crash":
         os._exit(3)
     if fault == "error":
+        # An expected failure with an internal detail.
         raise ReliefError("image_too_small", SECRET_PATH)
     if fault == "bug":
         raise RuntimeError(f"failed in {SECRET_PATH}")
@@ -79,6 +82,7 @@ def _fault() -> None:
         child.start()
         (Path(pid_dir) / f"grandchild-{child.pid}").touch()
     if fault in ("hang", "tree"):
+        # Far longer than any limit under test.
         time.sleep(600)
 
 
@@ -100,10 +104,12 @@ def analyze_image(path: Path, options) -> Analysis:
     order = np.argsort(counts)[::-1][: options.max_colours or 4]
     colours = []
     for index in order:
+        # The median is the core colour of the bin.
         members = opaque[(opaque // 48 == bins[index]).all(axis=1)]
         rgb = tuple(int(value) for value in np.median(members, axis=0))
         colours.append((rgb, float(counts[index] / counts[order].sum())))
     colours.sort(key=lambda item: sum(item[0]))
+    # Bottom to top, the darkest is the base.
     palette = tuple(
         PaletteColour(
             rgb,
@@ -144,6 +150,7 @@ def render_preview(path: Path, request, variant: str) -> bytes:
     _fault()
     pixels = load_image(path)
     palette = request.palette
+    # Every image colour points to one filament colour.
     sources, targets = [], []
     for colour in palette:
         shown = colour
@@ -152,10 +159,12 @@ def render_preview(path: Path, request, variant: str) -> bytes:
             side = [c for c in palette if c.two_colour_group == colour.two_colour_group]
             shown = side[0] if colour.two_colour_group == "base" else side[-1]
         for rgb in (colour.source_rgb, *colour.merged_rgbs):
+            # Merged colours classify like the own one.
             sources.append(rgb)
             targets.append(_hex_rgb(shown.filament_hex))
     distance = pixels[:, :, None, :3].astype(int) - np.array(sources)
     nearest = (distance**2).sum(axis=3).argmin(axis=2)
+    # Alpha stays, so the outside remains transparent.
     painted = np.dstack([np.array(targets)[nearest], pixels[:, :, 3]])
     buffer = io.BytesIO()
     Image.fromarray(painted.astype(np.uint8)).save(buffer, "PNG")
@@ -181,6 +190,7 @@ def _box(x0: float, x1: float, depth: float, z0: float, z1: float):
     )
     quads = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4)]
     quads += [(2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)]
+    # Two triangles per side.
     faces = [t for a, b, c, d in quads for t in ((a, b, c), (a, c, d))]
     return vertices, np.array(faces, dtype=np.int64)
 
@@ -201,10 +211,12 @@ def build_variant(path: Path, request, variant: str, progress, workers: int = 1)
     _fault()
     progress(0.1, "classify")
     time.sleep(float(os.environ.get("FAKE_ENGINE_DELAY", "0")))
+    # Records which process built which variant with how many cores.
     pid_dir = os.environ.get("FAKE_ENGINE_PID_DIR")
     if pid_dir:
         (Path(pid_dir) / f"build-{variant}-{workers}-{os.getpid()}").touch()
     palette = request.palette
+    # Only base and top colour in the two-colour version.
     if variant == "two":
         palette = (palette[0], palette[-1])
     filaments = tuple(
@@ -216,11 +228,13 @@ def build_variant(path: Path, request, variant: str, progress, workers: int = 1)
         width = long_side / len(palette)
         boxes = []
         for index in range(len(palette)):
+            # Higher colours stand higher.
             top = request.base_mm + index * 0.6
             if variant == "parts":
                 mesh = _box(index * width, (index + 1) * width, long_side, 0.0, top)
                 boxes.append(MeshPart(f"part {index}", index, *mesh))
             else:
+                # Layer variants stack their boxes without overlap.
                 bottom = top - 0.6 if index else 0.0
                 mesh = _box(index * width / 2, long_side, long_side, bottom, top)
                 boxes.append(mesh)
@@ -231,10 +245,12 @@ def build_variant(path: Path, request, variant: str, progress, workers: int = 1)
             faces = np.vstack(
                 [mesh[1] + offset for mesh, offset in zip(boxes, offsets, strict=True)]
             )
+            # One mesh with all boxes.
             boxes = [MeshPart("body", 0, vertices, faces)]
         height = request.base_mm + (len(palette) - 1) * 0.6
         size = (long_side, long_side, height)
         plates.append(PlateModel(f"{long_side:g} mm", size, tuple(boxes)))
+    # Colour changes exist only for layer variants.
     if variant != "parts":
         changes = [
             ColourChange(request.base_mm + (i - 1) * 0.6 + request.layer_mm, i)

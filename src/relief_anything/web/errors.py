@@ -46,6 +46,7 @@ class ApiError(HTTPException):
         status = STATUS_BY_CODE.get(code, DEFAULT_STATUS)
         headers = {"Retry-After": str(retry_after)} if retry_after else None
         super().__init__(status_code=status, detail=code, headers=headers)
+        # Read again by the exception handler.
         self.code = code
         self.field = field
 
@@ -70,5 +71,6 @@ def error_response(
     status = status or STATUS_BY_CODE.get(code, DEFAULT_STATUS)
     body = {"code": code}
     if field:
+        # Only invalid input names a field.
         body["field"] = field
     return JSONResponse({"error": body}, status_code=status, headers=headers)

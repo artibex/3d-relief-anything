@@ -32,10 +32,12 @@ def test_build_writes_files_and_lists_them(logo_path, tmp_path, capsys):
         backends=FAKES,
     )
     captured = capsys.readouterr()
+    # stderr explains a failure.
     assert code == 0, captured.err
     project = out / "logo_swap_custom.3mf"
     assert str(project) in captured.out
     lines = project.read_text().splitlines()
+    # Printer and own bed reached the export.
     assert lines[0] == "swap custom (300.0, 310.0)"
     assert sum(line.startswith("#") for line in lines) == 2
     assert "100% done" in captured.err
@@ -46,6 +48,7 @@ def test_failures_end_with_a_code(logo_path, tmp_path, capsys):
     arguments = ["build", str(logo_path), "--out", str(tmp_path / "o")]
     assert cli.main([*arguments, "--printer", "nope"], backends=FAKES) == 1
     assert "unknown_printer" in capsys.readouterr().err
+    # A missing file is an error, not a traceback.
     missing = ["build", "none.png", "--out", str(tmp_path / "o")]
     assert cli.main(missing, backends=FAKES) == 1
     assert cli.main(["printers"], backends=FAKES) == 0

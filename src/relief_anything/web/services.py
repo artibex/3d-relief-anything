@@ -11,6 +11,8 @@ from fastapi import Request  # access from routes
 from relief_anything.build import Backends
 from relief_anything.web.errors import ApiError
 from relief_anything.web.jobs import JobManager, QuickRunner
+
+# Data folder of uploads and jobs.
 from relief_anything.web.settings import Settings
 from relief_anything.web.storage import Storage
 
@@ -25,6 +27,7 @@ class Services:
     settings: Settings
     backends: Backends
     storage: Storage
+    # Build queue and preview runner.
     jobs: JobManager
     quick: QuickRunner
 
@@ -53,6 +56,7 @@ class Services:
         limit = self.settings.data_max_mb * MEGABYTE
         if self.storage.total_bytes() < limit:
             return
+        # Expired and oldest entries go first.
         self.cleanup()
         if self.storage.total_bytes() >= limit:
             raise ApiError("storage_full")

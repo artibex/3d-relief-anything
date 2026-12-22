@@ -27,6 +27,7 @@ Channel = Annotated[int, Field(ge=0, le=255)]
 Rgb = tuple[Channel, Channel, Channel]
 Millimetres = Annotated[float, Field(allow_inf_nan=False)]
 LongSide = Annotated[float, Field(ge=20, le=1000, allow_inf_nan=False)]
+# Custom beds from small to very large printers.
 BedSide = Annotated[float, Field(ge=50, le=2000, allow_inf_nan=False)]
 
 
@@ -42,6 +43,7 @@ class PaletteColourIn(StrictModel):
     source_rgb: Rgb
     filament_hex: Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
     area_share: Annotated[float, Field(ge=0, le=1)]
+    # Side in the two-colour version and image colours merged in.
     two_colour_group: TwoColourGroup
     merged_rgbs: Annotated[list[Rgb], Field(max_length=MAX_MERGED_COLOURS)] = []
 
@@ -69,6 +71,7 @@ class ReliefRequestIn(StrictModel):
     ]
     printer_id: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,60}$")] = "bambu_p2s"
     bed_mm: tuple[BedSide, BedSide] | None = None
+    # What to build and at which sizes.
     variants: Annotated[list[VariantId], Field(min_length=1, max_length=3)] = [
         "two",
         "swap",
@@ -79,14 +82,17 @@ class ReliefRequestIn(StrictModel):
     ]
     mode: ImageMode = "auto"
     background: BackgroundMode = "auto"
+    # Shape of the plate and its border.
     outline: OutlineShape = "motif"
     margin_mm: Annotated[Millimetres, Field(ge=0, le=30)] = 4.0
     frame_mm: Annotated[Millimetres, Field(ge=0, le=20)] = 0.0
     base_mm: Annotated[Millimetres, Field(ge=0.6, le=10)] = 2.0
+    # Printability and surface.
     min_feature_mm: Annotated[Millimetres, Field(ge=0.2, le=3)] = 0.45
     texture: bool = True
     first_layer_mm: Annotated[Millimetres, Field(ge=0.08, le=0.6)] = 0.2
     layer_mm: Annotated[Millimetres, Field(ge=0.04, le=0.4)] = 0.12
+    # Layer heights of the two print methods.
     parts_layer_mm: Annotated[Millimetres, Field(ge=0.04, le=0.4)] = 0.2
 
     def to_contract(self) -> ReliefRequest:

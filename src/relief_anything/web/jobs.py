@@ -22,6 +22,8 @@ from relief_anything.web.errors import ApiError
 from relief_anything.web.processes import Limits, run_isolated
 from relief_anything.web.settings import Settings
 from relief_anything.web.storage import Storage, read_json, write_json
+
+# The function a job process runs.
 from relief_anything.web.tasks import build_task
 
 LOG = logging.getLogger("relief_anything")  # server log
@@ -58,6 +60,7 @@ class Job:
     request: ReliefRequest | None = None
     image_path: Path | None = None
     cancel_requested: threading.Event = field(default_factory=threading.Event)
+    # Set once the outcome is recorded.
     finished: threading.Event = field(default_factory=threading.Event)
 
     def record(self) -> dict:
@@ -95,6 +98,7 @@ class JobManager:
         self.settings = settings
         self.storage = storage
         self.backends = backends
+        # All known jobs by id, and those still waiting.
         self.jobs: dict[str, Job] = {}
         self.queue: deque[Job] = deque()
         self.changed = threading.Condition()  # guards jobs and queue
@@ -111,6 +115,7 @@ class JobManager:
         self._restore()
         self.stopping = False
         for _ in range(self.settings.parallel_builds):
+            # Daemon threads never block the interpreter exit.
             thread = threading.Thread(target=self._work, daemon=True)
             thread.start()
             self.threads.append(thread)
@@ -124,10 +129,12 @@ class JobManager:
         for folder in (self.storage.root / "jobs").iterdir():
             record = read_json(folder / STATE_FILE)
             if not record or record.get("job_id") != folder.name:
+                # Foreign or broken folders are left to the cleanup.
                 continue
             saved = {name: record[name] for name in SAVED_FIELDS if name in record}
             job = Job(folder=folder, **saved)
             if job.state in ACTIVE_STATES:
+                # Its processes died with the old server.
                 job.state, job.error = "failed", "server_restarted"
                 job.save()
             job.finished.set()
@@ -145,6 +152,7 @@ class JobManager:
         with self.changed:
             idle = max(0, self.settings.parallel_builds - self.running)
             if len(self.queue) >= self.settings.queue_length + idle:
+                # The client may try again shortly.
                 raise ApiError("queue_full", retry_after=30)
 
     def submit(self, image_path: Path, slug: str, request: ReliefRequest) -> Job:
@@ -170,10 +178,12 @@ class JobManager:
             job_id, slug, folder=folder, request=request, image_path=own_image
         )
         job.save()
+        # Register and wake one worker.
         with self.changed:
             self.jobs[job_id] = job
             self.queue.append(job)
             self.changed.notify()
+        # Callers report the queued state.
         return job
 
     def get(self, job_id: str) -> Job:
@@ -191,6 +201,7 @@ class JobManager:
         with self.changed:
             job = self.jobs.get(job_id)
         if job is None or not job.folder.is_dir():
+            # The cleanup may have removed the folder meanwhile.
             raise ApiError("not_found")
         return job
 
@@ -206,6 +217,7 @@ class JobManager:
         with self.changed:
             position = self.queue.index(job) + 1 if job in self.queue else 0
         record = job.record()
+        # The server-side file names stay private.
         record["queue_position"] = position
         record["files"] = [
             {key: entry[key] for key in ("name", "kind", "variant", "size")}
@@ -228,10 +240,12 @@ class JobManager:
         job = self.get(job_id)
         with self.changed:
             if job in self.queue:
+                # A waiting job has no process to kill.
                 self.queue.remove(job)
                 job.state = "cancelled"
                 job.save()
                 job.finished.set()
+        # A running job is stopped by its supervisor.
         job.cancel_requested.set()
         job.finished.wait(CANCEL_WAIT_SECONDS)
         return job
@@ -251,6 +265,7 @@ class JobManager:
         job = self.cancel(job_id)
         self.storage.remove(job.folder)
         with self.changed:
+            # Forget the job after its files are gone.
             self.jobs.pop(job_id, None)
 
     def active_folders(self) -> set[Path]:
@@ -272,6 +287,7 @@ class JobManager:
         with self.changed:
             for job_id, job in list(self.jobs.items()):
                 if job.finished.is_set() and not job.folder.is_dir():
+                    # Only finished jobs can disappear.
                     del self.jobs[job_id]
 
     def _work(self) -> None:
@@ -283,15 +299,18 @@ class JobManager:
         while True:
             with self.changed:
                 while not self.queue and not self.stopping:
+                    # Sleep until a job arrives or the server stops.
                     self.changed.wait()
                 if self.stopping:
                     return
                 job = self.queue.popleft()
+                # Counted here so the capacity check sees it at once.
                 job.state = "running"
                 self.running += 1
             try:
                 self._build(job)
             finally:
+                # Waiters for this job may continue.
                 with self.changed:
                     self.running -= 1
                 job.finished.set()
@@ -315,6 +334,7 @@ class JobManager:
             memory_mb=settings.build_memory_mb,
             file_mb=settings.data_max_mb,
         )
+        # Everything the spawned process needs is passed explicitly.
         arguments = (
             settings,
             self.backends,
@@ -348,6 +368,7 @@ class JobManager:
         except ReliefError as error:
             LOG.warning("job failed: %s", error)
             job.state = "cancelled" if error.code == "cancelled" else "failed"
+            # A wish of the user is not an error.
             job.error = "" if job.state == "cancelled" else error.code
         except Exception:  # the queue worker must survive every failure
             LOG.exception("job failed unexpectedly")
@@ -355,6 +376,7 @@ class JobManager:
         else:
             job.files = outcome["files"]
             job.warnings, job.models = outcome["warnings"], outcome["models"]
+            # Files, warnings and models appear together.
             job.state, job.progress, job.step = "done", 1.0, "done"
         job.save()
 
@@ -367,10 +389,12 @@ class JobManager:
         with self.changed:
             self.stopping = True
             self.queue.clear()
+            # Running jobs stop through their events.
             running = list(self.jobs.values())
             self.changed.notify_all()
         for job in running:
             job.cancel_requested.set()
+        # Wait until every build process is gone.
         for thread in self.threads:
             thread.join(CANCEL_WAIT_SECONDS)
         self.threads.clear()

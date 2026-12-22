@@ -52,6 +52,7 @@ def _is_trusted(address: str, trusted: tuple) -> bool:
         parsed = ipaddress.ip_address(address.strip())
     except ValueError:
         return False
+    # Any matching network is enough.
     return any(parsed in network for network in trusted)
 
 
@@ -90,6 +91,7 @@ def request_host(peer: str, headers: Mapping[str, str], trusted: tuple) -> str:
     host = headers.get("host", "")
     if _is_trusted(peer, trusted):
         host = headers.get("x-forwarded-host", host).split(",")[0].strip()
+    # Host names compare without regard to case.
     return host.lower()
 
 
@@ -109,6 +111,7 @@ def is_cross_site(
     origin = headers.get("origin", "").rstrip("/").lower()
     if origin and origin in allowed_origins:
         return False
+    # Sec-Fetch-Site is the strongest hint.
     site = headers.get("sec-fetch-site", "")
     # Browsers set this themselves; pages cannot forge it.
     if site == "same-origin":
@@ -153,6 +156,7 @@ class RateLimiter:
             tokens, stamp = self.buckets.get(client, (self.capacity, now))
             tokens = min(self.capacity, tokens + (now - stamp) * self.rate)
             if tokens < 1:
+                # An empty bucket keeps refilling from now on.
                 self.buckets[client] = (tokens, now)
                 return math.ceil((1 - tokens) / self.rate)
             # A full table is emptied; that only forgives, it never blocks.

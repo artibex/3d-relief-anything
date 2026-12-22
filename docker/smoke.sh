@@ -30,6 +30,7 @@ published_port() {
 # Globals: reads IMAGE, ENGINE, CONTAINER, FOREIGN_USER
 main() {
   cd "$(dirname "$0")/.."
+  # The container is removed however the script ends.
   trap remove_container EXIT
   # Same hardening as the compose file: read-only root, no capabilities.
   "$ENGINE" run -d --name "$CONTAINER" --user "$FOREIGN_USER" --read-only \
@@ -40,6 +41,7 @@ main() {
     "$ENGINE" logs "$CONTAINER"
     return 1
   fi
+  # The command of HEALTHCHECK, because podman runs it only on a timer.
   "$ENGINE" exec "$CONTAINER" python /app/healthcheck.py
   echo "SMOKE-OK: health check command"
   # The process really runs as the foreign user.

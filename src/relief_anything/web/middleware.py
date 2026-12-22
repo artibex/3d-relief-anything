@@ -37,6 +37,7 @@ class GuardMiddleware:
         self.app = app
         self.settings = settings
         self.changes = security.RateLimiter(settings.rate_per_minute)
+        # Separate budgets for changes and for status polls.
         self.reads = security.RateLimiter(settings.rate_per_minute * READ_FACTOR)
 
     async def __call__(self, scope, receive, send) -> None:
@@ -53,6 +54,7 @@ class GuardMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        # A second response must not be started after a failure.
         started = False
 
         async def send_guarded(message) -> None:
@@ -69,6 +71,7 @@ class GuardMiddleware:
                 started = True
                 headers = MutableHeaders(scope=message)
                 for name, value in security.SECURITY_HEADERS.items():
+                    # The same headers protect files, API answers and errors.
                     headers[name] = value
                 # Answers of the API are private and change quickly.
                 is_api = scope["path"].startswith("/api/")
@@ -76,6 +79,7 @@ class GuardMiddleware:
             await send(message)
 
         refusal = self._route(scope) or self._refusal(scope)
+        # Redirects and refusals never reach the application.
         if refusal:
             await refusal(scope, receive, send_guarded)
             return
@@ -133,6 +137,7 @@ class GuardMiddleware:
         headers = Headers(scope=scope)
         peer = (scope.get("client") or ("unknown", 0))[0]
         trusted = self.settings.trusted_proxies
+        # Behind a trusted proxy each real client has its own budget.
         client = security.client_address(peer, headers, trusted)
         changing = scope["method"] not in security.SAFE_METHODS
         limiter = self.changes if changing else self.reads
@@ -141,14 +146,17 @@ class GuardMiddleware:
             wait = limiter.retry_after(client)
             if wait:
                 retry = {"retry-after": str(wait)}
+                # Retry-After tells the page when to ask again.
                 return error_response("rate_limited", headers=retry)
         if not changing:
             return None
         host = security.request_host(peer, headers, trusted)
+        # Cross-site pages must not start or remove anything.
         if security.is_cross_site(headers, host, self.settings.allowed_origins):
             return error_response("forbidden_origin")
         length = headers.get("content-length", "0")
         if not length.isdigit() or int(length) > self._body_limit(scope):
+            # An announced oversize is refused before reading.
             return error_response("file_too_large")
         return None
 
@@ -174,6 +182,7 @@ class GuardMiddleware:
             nonlocal received
             message = await receive()
             received += len(message.get("body", b""))
+            # The HTTP error passes FastAPI's body parser unchanged.
             if received > limit:
                 raise ApiError("file_too_large")
             return message

@@ -29,6 +29,7 @@ def draw_logo(size: int = 400) -> Image.Image:
     image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     pen = ImageDraw.Draw(image)
     edge = size // 10
+    # A disc, a square and a bar in three clear colours.
     pen.ellipse((edge, edge, size - edge, size - edge), fill=(20, 40, 120, 255))
     pen.rectangle((size // 3, size // 3, 2 * size // 3, 2 * size // 3), (250, 200, 0))
     pen.line((edge * 2, size // 2, size - edge * 2, size // 2), (240, 240, 240), edge)
@@ -48,6 +49,7 @@ def image_bytes(image: Image.Image, image_format: str = "PNG") -> bytes:
     buffer = io.BytesIO()
     if image_format == "JPEG":
         image = image.convert("RGB")
+    # Encode into the buffer instead of a file.
     image.save(buffer, image_format)
     return buffer.getvalue()
 
@@ -65,6 +67,7 @@ def is_alive(pid: int) -> bool:
         state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
     except FileNotFoundError:
         return False
+    # A zombie has ended and only waits to be reaped.
     return state != "Z"
 
 
@@ -81,6 +84,7 @@ def wait_until(condition, timeout: float = 20.0) -> None:
     deadline = time.monotonic() + timeout
     while not condition():
         assert time.monotonic() < deadline, "condition not reached in time"
+        # Short pauses keep the tests quick.
         time.sleep(0.05)
 
 
@@ -111,6 +115,7 @@ def pid_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder = tmp_path / "pids"
     folder.mkdir()
     monkeypatch.setenv("FAKE_ENGINE_PID_DIR", str(folder))
+    # Empty at the start of every test.
     return folder
 
 

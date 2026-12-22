@@ -95,6 +95,7 @@ def _resident_mb(pids: list[int]) -> int:
     pages = 0
     for pid in pids:
         with suppress(OSError, IndexError, ValueError):
+            # The second number is the resident set in pages.
             with open(f"/proc/{pid}/statm", "rb") as statm_file:
                 pages += int(statm_file.read().split()[1])
     return pages * resource.getpagesize() // MEGABYTE
@@ -150,6 +151,7 @@ def _apply_limits(limits: Limits, threads: int) -> None:
         if not megabytes:
             continue
         hard = resource.getrlimit(kind)[1]
+        # Limits are given in bytes.
         bytes_wanted = megabytes * MEGABYTE
         # A lower hard limit of the host wins over the setting.
         if hard != resource.RLIM_INFINITY:
@@ -258,6 +260,7 @@ class _Worker:
         received = []
         while not self.closed and self.connection.poll():
             try:
+                # A closed pipe shows up as EOF.
                 received.append(self.connection.recv())
             except (EOFError, OSError):
                 self.closed = True
@@ -302,6 +305,7 @@ class _Worker:
             with suppress(ProcessLookupError, PermissionError):
                 os.killpg(self.pid, signal.SIGKILL)
         self.process.join(EXIT_GRACE_SECONDS)
+        # Free the pipe of this worker.
         self.connection.close()
 
     def finish(self) -> None:
@@ -336,10 +340,12 @@ def _collect(
         for message in worker.messages():
             if message[0] == "progress" and on_progress:
                 on_progress(index, message[1], message[2])
+            # The result is complete, so the worker may leave.
             elif message[0] == "done":
                 results[index] = message[1]
                 running.pop(index).finish()
             elif message[0] == "error":
+                # The first failure stops the whole run.
                 raise ReliefError(message[1], message[2])
         # A worker that vanished without a result has crashed.
         if index in running and worker.has_died():
@@ -368,12 +374,14 @@ def _exceeded_limit(
     if cancel is not None and cancel.is_set():
         return "cancelled"
     if time.monotonic() > deadline:
+        # The time limit covers all workers together.
         return "time_limit"
     if not (check_memory and limits.memory_mb):
         return None
     used = sum(
         _resident_mb(process_tree(worker.pid)) for worker in running.values()
     )
+    # Carry on while the total stays below the bound.
     return "memory_limit" if used > limits.memory_mb else None
 
 
@@ -407,6 +415,7 @@ def supervise(
     pending = deque(enumerate(tasks))
     running: dict[int, _Worker] = {}
     results: list = [None] * len(tasks)
+    # Without a time limit the deadline is never reached.
     deadline = time.monotonic() + limits.timeout_s if limits.timeout_s else math.inf
     next_memory_check = 0.0
     try:
@@ -416,10 +425,12 @@ def supervise(
                 index, task = pending.popleft()
                 running[index] = _Worker(task, limits, own_group)
             wait([worker.connection for worker in running.values()], POLL_SECONDS)
+            # Read messages first so finished workers free their slot.
             _collect(running, results, on_progress)
             check_memory = time.monotonic() >= next_memory_check
             if check_memory:
                 next_memory_check = time.monotonic() + MEMORY_CHECK_SECONDS
+            # Cancel, time and memory are checked in every round.
             reason = _exceeded_limit(running, limits, deadline, cancel, check_memory)
             if reason and (running or pending):
                 raise ReliefError(reason)
@@ -471,4 +482,5 @@ def run_isolated(
             on_progress(fraction, step)
 
     task = Task(target, args, threads)
+    # A single task yields a single result.
     return supervise([task], limits, on_progress=forward, cancel=cancel)[0]

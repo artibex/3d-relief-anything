@@ -3,6 +3,7 @@
 export class ApiError extends Error {
   constructor(code, field, retryAfter) {
     super(code);
+    // The code is translated, never shown raw.
     this.code = code;
     this.field = field;
     this.retryAfter = retryAfter;
@@ -13,6 +14,7 @@ export class ApiError extends Error {
 async function request(url, options = {}) {
   let response;
   try {
+    // A rejected fetch means no answer at all.
     response = await fetch(url, options);
   } catch (failure) {
     // An aborted preview is not an error the user should see.
@@ -20,35 +22,46 @@ async function request(url, options = {}) {
     throw new ApiError("network");
   }
   if (response.ok) return response;
+  // Proxies may answer with HTML instead of JSON.
   const body = await response.json().catch(() => ({}));
   const retryAfter = Number(response.headers.get("Retry-After")) || 0;
   throw new ApiError(body.error?.code ?? "internal_error", body.error?.field, retryAfter);
 }
 
+// Shared options of all JSON requests.
 const json = (body, extra = {}) => ({
+  // Settings travel as a JSON body.
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
+  // An abort signal for previews.
   ...extra,
 });
 
+// Limits and printer list for the first screen.
 export const getConfig = async () => (await request("api/config")).json();
 export const getPrinters = async () => (await request("api/printers")).json();
 
 export async function uploadImage(file, options) {
+  // Multipart, like a file form.
   const form = new FormData();
+  // A pasted picture has no file name.
   form.append("file", file, file.name || "clipboard.png");
   const query = new URLSearchParams(options);
   const response = await request(`api/uploads?${query}`, { method: "POST", body: form });
+  // Id and analysis of the stored upload.
   return response.json();
 }
 
+// Same image, other analysis options.
 export async function analyseAgain(uploadId, options) {
   return (await request(`api/uploads/${uploadId}/analysis`, json(options))).json();
 }
 
 export async function previewImage(uploadId, relief, variant, signal) {
+  // One variant per preview.
   const body = { request: relief, variant };
+  // The answer is the PNG itself.
   return (await request(`api/uploads/${uploadId}/preview`, json(body, { signal }))).blob();
 }
 
@@ -56,12 +69,15 @@ export async function startJob(uploadId, relief) {
   return (await request("api/jobs", json({ upload_id: uploadId, request: relief }))).json();
 }
 
+// Progress is polled.
 export const jobStatus = async (jobId) => (await request(`api/jobs/${jobId}`)).json();
 
+// The server answers after the processes are gone.
 export async function cancelJob(jobId) {
   return (await request(`api/jobs/${jobId}/cancel`, { method: "POST" })).json();
 }
 
 export async function viewerModel(jobId, variant) {
+  // Binary mesh, decoded by the viewer.
   return (await request(`api/jobs/${jobId}/model/${variant}`)).arrayBuffer();
 }

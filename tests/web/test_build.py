@@ -44,6 +44,7 @@ def test_build_writes_every_variant_in_request_order(logo_path, tmp_path):
     result, seen = run(logo_path, tmp_path / "out", 1, variants=("parts", "two"))
     assert [f.variant for f in result.files] == ["parts", "parts", "two", "two"]
     assert all(f.path.stat().st_size > 0 for f in result.files)
+    # Repeated notes of the variants appear once.
     assert result.warnings == ["thin_lines_widened"]
     fractions = [fraction for fraction, _ in seen]
     assert fractions == sorted(fractions) and fractions[-1] == 1.0
@@ -56,10 +57,12 @@ def test_result_is_identical_for_every_number_of_workers(
     monkeypatch.setattr(resources, "available_cores", lambda root=None: 6)
     serial, _ = run(logo_path, tmp_path / "serial", 1)
     serial_pids = set(recorded_pids(pid_dir, "build"))
+    # Separate the markers of the two runs.
     for marker in pid_dir.iterdir():
         marker.unlink()
     parallel, _ = run(logo_path, tmp_path / "parallel", 6)
     parallel_pids = set(recorded_pids(pid_dir, "build"))
+    # One worker builds in this process.
     assert serial_pids == {os.getpid()}
     assert len(parallel_pids) == 3 and os.getpid() not in parallel_pids
     contents = [
@@ -67,6 +70,7 @@ def test_result_is_identical_for_every_number_of_workers(
         for result in (serial, parallel)
     ]
     assert contents[0] == contents[1]
+    # Warnings do not depend on the workers either.
     assert serial.warnings == parallel.warnings
     # Six cores for three variants: two each.
     names = sorted(path.name.rsplit("-", 1)[0] for path in pid_dir.glob("build-*"))
@@ -78,10 +82,12 @@ def test_too_large_plate_is_reported(logo_path, tmp_path):
     options = {"printer_id": "bambu_a1_mini", "long_sides_mm": (200.0,)}
     result, _ = run(logo_path, tmp_path / "out", 1, **options)
     assert "too_large_for_printer" in result.warnings
+    # The parts version did not fit and says so.
     assert "plate_too_small_parts" in result.warnings
     assert [f.variant for f in result.files] == ["two", "two", "swap", "swap"]
     with pytest.raises(ReliefError) as caught:
         run(logo_path, tmp_path / "none", 1, variants=("parts",), **options)
+    # With nothing left to write the build fails.
     assert caught.value.code == "plate_too_small"
 
 
@@ -95,9 +101,11 @@ def test_too_little_memory_repeats_one_core_at_a_time(
     real_run = build._run_jobs
 
     def first_run_fails(jobs, processes_count, memory_mb, progress):
+        """Record the plan and fail the first time only."""
         calls.append((processes_count, [job.workers for job in jobs]))
         if len(calls) == 1:
             raise ReliefError("memory_limit")
+        # Later calls run for real.
         return real_run(jobs, processes_count, memory_mb, progress)
 
     monkeypatch.setattr(build, "_run_jobs", first_run_fails)
@@ -107,6 +115,7 @@ def test_too_little_memory_repeats_one_core_at_a_time(
             run(logo_path, tmp_path / "out", workers)
         assert len(calls) == 1
         return
+    # The second attempt succeeds.
     result, _ = run(logo_path, tmp_path / "out", workers)
     assert calls[1] == (1, [1, 1, 1]) and len(result.files) == 6
 
@@ -138,6 +147,7 @@ def test_failing_variant_process_ends_the_build(
     )
     monkeypatch.setenv("FAKE_ENGINE_FAULT", "crash")
     with pytest.raises(ReliefError) as caught:
+        # The module name does not exist.
         build.run_build(
             logo_path,
             request,
@@ -182,10 +192,12 @@ def test_cgroup_limits_cores_and_memory(tmp_path):
     (tmp_path / "cpu.max").write_text("150000 100000\n")
     (tmp_path / "memory.max").write_text(str(2048 * 1024 * 1024))
     (tmp_path / "memory.current").write_text(str(512 * 1024 * 1024))
+    # Host figures, larger than the container limit.
     meminfo = tmp_path / "meminfo"
     meminfo.write_text("MemAvailable:    9000000 kB\n")
     assert resources.available_cores(tmp_path) == 1
     assert resources.worker_count(8, tmp_path) == 1
+    # Limit minus current use.
     assert resources.available_memory_mb(tmp_path, meminfo) == 1536
     # Without limits the host figures apply.
     (tmp_path / "cpu.max").write_text("max 100000\n")
@@ -233,5 +245,6 @@ def test_settings_from_environment():
         "10.0.0.0/8",
         "127.0.0.1/32",
     ]
+    # Scheme and host compare in lower case.
     assert settings.allowed_origins == ("https://example.org",)
     assert is_alive(os.getpid()) and settings.workers == 0

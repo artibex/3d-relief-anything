@@ -28,4 +28,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # The exit status is what the engine reads.
     sys.exit(main())

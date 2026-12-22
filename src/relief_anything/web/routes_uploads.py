@@ -15,10 +15,14 @@ from fastapi.responses import Response  # PNG answer
 from relief_anything.build import load_backend
 from relief_anything.contracts import AnalyzeOptions
 from relief_anything.web.errors import ApiError
+
+# Bodies and shared services.
 from relief_anything.web.schemas import AnalysisIn, PreviewIn, ReliefRequestIn
 from relief_anything.web.services import Services, services_of
 from relief_anything.web.storage import read_json, write_json
 from relief_anything.web.tasks import analyse_task, preview_task
+
+# Validation of the uploaded file.
 from relief_anything.web.uploads import slug_of, store_upload
 
 router = APIRouter(prefix="/api/uploads")
@@ -41,6 +45,7 @@ def upload_image(services: Services, upload_id: str) -> tuple[Path, str]:
     folder = services.storage.find("uploads", upload_id)
     record = read_json(folder / RECORD_FILE)
     images = sorted(folder.glob("image.*"))
+    # A half-finished or emptied folder counts as unknown.
     if not record or not images:
         raise ApiError("not_found")
     services.storage.touch(folder)
@@ -63,6 +68,7 @@ def checked_request(services: Services, body: ReliefRequestIn):
     request = body.to_contract()
     export = load_backend(services.backends.export)
     export.get_printer(request.printer_id, request.bed_mm)
+    # Unknown printers fail here, not inside a worker.
     return request
 
 
@@ -106,6 +112,7 @@ async def create_upload(
         )
         analysis = await _analyse(services, image, options.to_contract())
         name = slug_of(file.filename)
+        # Only the harmless slug of the file name is kept.
         write_json(folder / RECORD_FILE, {"name": name})
     except BaseException:
         # A refused image must not stay on the disk.
@@ -146,6 +153,7 @@ async def preview(request: Request, upload_id: str, body: PreviewIn) -> Response
     services = services_of(request)
     image, _ = upload_image(services, upload_id)
     relief = checked_request(services, body.request)
+    # Previews run in their own limited processes.
     arguments = (services.backends, image, relief, body.variant)
     picture = await services.quick.run(preview_task, arguments)
     return Response(picture, media_type="image/png")

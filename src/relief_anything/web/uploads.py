@@ -60,10 +60,12 @@ def sniff_kind(content: bytes) -> str:
     if content.startswith(b"\x89PNG\r\n\x1a\n"):
         return "png"
     if content.startswith(b"\xff\xd8\xff"):
+        # WebP is a RIFF container with its own tag.
         return "jpeg"
     if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
         return "webp"
     try:
+        # Anything else must at least be text to be an SVG.
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ApiError("unsupported_type") from None
@@ -108,6 +110,7 @@ def check_svg(content: bytes) -> None:
             raise ApiError("invalid_image")
         text = text[declaration.end() :]
     if "<!ENTITY" in text:
+        # Entities could expand without bound or pull in files.
         raise ApiError("svg_external_reference")
     try:
         root = ElementTree.fromstring(text)  # noqa: S314 - no entities, see above
@@ -124,6 +127,7 @@ def check_svg(content: bytes) -> None:
                 raise ApiError("svg_external_reference")
             styles.append(value)
         if any(FOREIGN_CSS.search(style) for style in styles):
+            # Hyperlinks and images must not leave the file.
             raise ApiError("svg_external_reference")
 
 
@@ -145,6 +149,7 @@ def check_raster(path: Path, kind: str, max_pixels: int) -> None:
         with Image.open(path, formats=[kind.upper()]) as image:
             width, height = image.size
     except Image.DecompressionBombError:
+        # PIL refuses extreme headers on its own.
         raise ApiError("too_many_pixels") from None
     except (OSError, ValueError, SyntaxError):
         raise ApiError("invalid_image") from None
@@ -169,10 +174,12 @@ def store_upload(stream: BinaryIO, folder: Path, settings: Settings) -> Path:
     limit = settings.max_upload_mb * MEGABYTE
     content = stream.read(limit + 1)
     if len(content) > limit:
+        # Reading one byte more than allowed reveals oversize.
         raise ApiError("file_too_large")
     kind = sniff_kind(content)
     if kind == "svg":
         check_svg(content)
+    # A fixed name with the sniffed suffix.
     path = folder / f"image{SUFFIXES[kind]}"
     path.write_bytes(content)
     # The raster check needs a file, so it follows the write.

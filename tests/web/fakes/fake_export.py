@@ -41,10 +41,12 @@ def get_printer(printer_id: str, bed_mm=None) -> PrinterInfo:
     for printer in PRINTERS:
         if printer.printer_id != printer_id:
             continue
+        # Catalogue printers have a fixed bed.
         if printer_id != "custom":
             return printer
         if bed_mm is None:
             raise ReliefError("bed_required")
+        # The entered bed replaces the placeholder.
         return PrinterInfo("custom", "", "Custom", tuple(bed_mm), 250.0, False)
     raise ReliefError("unknown_printer")
 
@@ -84,10 +86,12 @@ def write_variant(model, printer, stem: str, out_dir: Path) -> list[OutputFile]:
     if too_big and model.variant == "parts":
         raise ReliefError("plate_too_small", "largest size: 180 x 180 mm")
     kind = "bambu_3mf" if printer.has_full_project else "generic_3mf"
+    # Readable content, so tests can check the options.
     project = out_dir / f"{stem}_{model.variant}_{printer.printer_id}.3mf"
     lines = [f"{model.variant} {printer.printer_id} {printer.bed_mm}"]
     lines += [filament.hex for filament in model.filaments]
     lines += [str(change.print_z_mm) for change in model.colour_changes]
+    # Same input gives the same bytes.
     project.write_text("\n".join(lines))
     meshes = out_dir / f"{stem}_{model.variant}_stl.zip"
     meshes.write_bytes(

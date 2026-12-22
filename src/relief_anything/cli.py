@@ -32,6 +32,7 @@ def _sizes(text: str) -> list[float]:
         sizes = [float(part) for part in text.split(",") if part.strip()]
     except ValueError:
         sizes = []
+    # The bounds are those of the web API.
     if not sizes or not all(20 <= size <= 1000 for size in sizes):
         raise argparse.ArgumentTypeError("sizes are 20 to 1000 (mm)")
     return sizes
@@ -53,6 +54,7 @@ def _bed(text: str) -> tuple[float, float]:
     try:
         return float(width), float(depth)
     except ValueError:
+        # The original float error would not help the user.
         raise argparse.ArgumentTypeError("write the bed as 220x220") from None
 
 
@@ -68,6 +70,7 @@ def _add_build_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("image", type=Path, help="PNG, JPG, WebP or SVG file")
     parser.add_argument("--out", type=Path, required=True, help="output folder")
     parser.add_argument("--printer", default="bambu_p2s", help="see 'printers'")
+    # Printer and its bed.
     parser.add_argument("--bed", type=_bed, help="bed of --printer custom, 220x220")
     parser.add_argument(
         "--size",
@@ -84,6 +87,7 @@ def _add_build_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--colours", type=int, choices=range(2, 9), help="default automatic"
     )
+    # How the image is read.
     parser.add_argument("--mode", choices=("auto", "flat", "photo"), default="auto")
     parser.add_argument(
         "--background", choices=("auto", "keep", "remove"), default="auto"
@@ -94,6 +98,7 @@ def _add_build_options(parser: argparse.ArgumentParser) -> None:
         default="motif",
     )
     parser.add_argument("--margin", type=float, default=4.0, help="border in mm")
+    # Shape of the plate.
     parser.add_argument("--frame", type=float, default=0.0, help="raised rim in mm")
     parser.add_argument(
         "--no-texture", action="store_true", help="no shading in the top colour"
@@ -109,10 +114,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=PROGRAM, description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="start the web interface")
+    # Server options override the environment.
     serve.add_argument("--host", help="default RELIEF_HOST or 127.0.0.1")
     serve.add_argument("--port", type=int, help="default RELIEF_PORT or 8000")
     serve.add_argument("--data-dir", type=Path, help="default RELIEF_DATA_DIR")
     _add_build_options(commands.add_parser("build", help="convert one image"))
+    # Printer ids are needed for --printer.
     commands.add_parser("printers", help="list printer ids")
     return parser
 
@@ -133,6 +140,7 @@ def serve(arguments: argparse.Namespace, backends) -> int:
     from relief_anything.web.settings import Settings
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    # Command line options win over RELIEF_* variables.
     settings = Settings.from_env()
     chosen = {
         "host": arguments.host,
@@ -169,6 +177,7 @@ def build(arguments: argparse.Namespace, backends) -> int:
     from relief_anything.contracts import VARIANTS, AnalyzeOptions, ReliefRequest
     from relief_anything.web.uploads import slug_of
 
+    # Tests pass their fakes here.
     backends = backends or Backends()
     palette = ()
     # A wished colour count needs its own analysis; otherwise run_build does it.
@@ -178,6 +187,7 @@ def build(arguments: argparse.Namespace, backends) -> int:
         )
         engine = load_backend(backends.engine)
         palette = engine.analyze_image(arguments.image, options).palette
+    # An empty palette tells run_build to suggest one.
     request = ReliefRequest(
         palette=palette,
         printer_id=arguments.printer,
@@ -206,6 +216,7 @@ def build(arguments: argparse.Namespace, backends) -> int:
         nonlocal last_line
         line = f"{fraction:4.0%} {step}"
         if line != last_line:
+            # Progress goes to stderr, so stdout holds only file paths.
             print(line, file=sys.stderr)
             last_line = line
 
@@ -218,6 +229,7 @@ def build(arguments: argparse.Namespace, backends) -> int:
         backends=backends,
     )
     for warning in result.warnings:
+        # Warnings do not change the exit status.
         print(f"warning: {warning}", file=sys.stderr)
     for output in result.files:
         print(output.path)
@@ -238,6 +250,7 @@ def printers(_arguments: argparse.Namespace, backends) -> int:
 
     export = load_backend((backends or Backends()).export)
     for printer in export.list_printers():
+        # One line per printer.
         width, depth = printer.bed_mm
         print(f"{printer.printer_id:20} {printer.vendor} {printer.name}", end="")
         print(f" ({width:g} x {depth:g} mm)")
@@ -263,6 +276,7 @@ def main(argv: list[str] | None = None, backends=None) -> int:
     except ReliefError as error:
         print(f"error: {error}", file=sys.stderr)
     except (OSError, ValueError) as error:
+        # Unreadable files and wrong settings end with a message, not a traceback.
         print(f"error: {error}", file=sys.stderr)
     except KeyboardInterrupt:
         return 130
@@ -270,4 +284,5 @@ def main(argv: list[str] | None = None, backends=None) -> int:
 
 
 if __name__ == "__main__":
+    # Exit status of the chosen command.
     sys.exit(main())
