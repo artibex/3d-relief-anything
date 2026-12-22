@@ -27,7 +27,8 @@ MIN_MOTIF_PX = 16  # fewer material pixels are no motif
 class Study:
     """Everything known about an image before a size is chosen."""
 
-    rgba: np.ndarray  # full resolution upload
+    rgba: np.ndarray  # upload, at most at the working resolution
+    size: tuple  # (width, height) of the upload in pixels
     vector: bool  # True for SVG input
     background: Background  # how the outside is recognised
     mode: str  # "flat" or "photo"
@@ -66,7 +67,9 @@ def study_image(path, mode: str = "auto",
     Returns:
         The study of the image.
     """
-    rgba, vector = read_image(path)  # size limits applied here
+    full, vector = read_image(path)  # size limits applied here
+    size = (full.shape[1], full.shape[0])  # as uploaded
+    rgba = resize_image(full, min(max(size), settings.MAX_WORK_PX))  # keep
     small = resize_image(rgba, min(max(rgba.shape[:2]), settings.ANALYSIS_PX))
     rgb, alpha = small[..., :3], small[..., 3]  # colour and transparency
     background = detect_background(rgb, alpha, background_mode)
@@ -78,7 +81,7 @@ def study_image(path, mode: str = "auto",
     resolved = detect_mode(lab, inside) if mode == "auto" else mode
     if resolved == "photo":  # stronger smoothing before quantising
         lab = rgb_to_lab(smooth_image(rgb, resolved))
-    return Study(rgba, vector, background, resolved, lab, inside)
+    return Study(rgba, size, vector, background, resolved, lab, inside)
 
 
 def colour_groups(study: Study) -> list:

@@ -117,10 +117,8 @@ def cropped_source(study: Study, shades: Shades) -> tuple:
     Returns:
         (RGBA crop, reduction factor already applied).
     """
-    source = study.rgba  # full resolution
-    reduced = resize_image(source, min(max(source.shape[:2]),
-                                       settings.MAX_WORK_PX))
-    factor = reduced.shape[1] / source.shape[1]  # 1 or smaller
+    reduced = study.rgba  # already limited to the working size
+    factor = reduced.shape[1] / study.size[0]  # 1 or smaller
     _, inside = material_mask(reduced[..., :3], reduced[..., 3], study,
                               shades)  # find the motif
     if not inside.any():  # nothing left after removing the background

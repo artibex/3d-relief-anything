@@ -243,7 +243,7 @@ def analysis_warnings(study: Study, base_added: bool,
         Tuple of codes.
     """
     found = []  # collected codes
-    long_side = max(study.rgba.shape[:2])  # source resolution
+    long_side = max(study.size)  # source resolution
     if not study.vector and long_side < settings.LOW_RESOLUTION_PX:
         found.append("low_resolution")  # edges will be soft
     if background_mode != "keep" and not study.background.removed:
@@ -271,7 +271,7 @@ def analyze_image(path, options: AnalyzeOptions) -> Analysis:
         groups = [base_addition(study, groups[0]), groups[0]]
     else:  # sort by suitability
         groups = [groups[index] for index in height_order(study, groups)]
-    height, width = study.rgba.shape[:2]  # oriented source size
+    width, height = study.size  # oriented source size
     return Analysis(
         width_px=width, height_px=height, mode=study.mode,
         background_removed=study.background.removed,
