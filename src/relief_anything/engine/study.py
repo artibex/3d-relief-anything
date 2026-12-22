@@ -21,6 +21,7 @@ from relief_anything.engine.palette import find_colour_groups
 from relief_anything.engine.photo import detect_mode, smooth_image
 
 MIN_MOTIF_PX = 16  # fewer material pixels are no motif
+REFINE_SHARE = 0.005  # a mask change that justifies a second pass
 
 
 @dataclass(frozen=True, eq=False)
@@ -100,6 +101,7 @@ def colour_groups(study: Study) -> list:
     centres = np.array([group.centre for group in groups])  # motif colours
     alpha = np.full(study.inside.shape, 255, np.uint8)  # opaque image
     inside = foreground_mask(study.lab, alpha, study.background, centres)
-    if inside.sum() < MIN_MOTIF_PX:  # keep the first result
-        return groups
+    changed = float((inside != study.inside).mean())  # share of pixels
+    if inside.sum() < MIN_MOTIF_PX or changed < REFINE_SHARE:
+        return groups  # the halo is too small to matter
     return find_colour_groups(study.lab, inside, ground)  # without halo

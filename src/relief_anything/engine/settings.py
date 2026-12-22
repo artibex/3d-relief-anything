@@ -15,7 +15,7 @@ SVG_RASTER_PX = 3000  # long side of a rasterised SVG
 # --- working resolution ---------------------------------------------------
 WORK_PITCH_MM = 0.1  # coarsest pixel pitch of the classification
 MAX_WORK_PX = 3000  # long side limit of the working image
-ANALYSIS_PX = 1200  # long side used to find the palette
+ANALYSIS_PX = 1000  # long side used to find the palette
 PREVIEW_MAX_PX = 1200  # long side limit of the preview PNG
 LOW_RESOLUTION_PITCH_MM = 0.25  # coarser source pixels raise a warning
 LOW_RESOLUTION_PX = 500  # analysis warns below this long side

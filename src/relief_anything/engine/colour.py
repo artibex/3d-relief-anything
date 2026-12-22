@@ -8,6 +8,8 @@ import numpy as np  # array maths
 
 from relief_anything.contracts import ReliefError  # bad user colours
 
+CHUNK_PIXELS = 200_000  # pixels compared with all centres at once
+
 
 def rgb_to_lab(rgb: np.ndarray) -> np.ndarray:
     """Convert RGB uint8 data to float32 Lab.
@@ -108,12 +110,18 @@ def nearest_centre(lab: np.ndarray, centres: np.ndarray) -> tuple:
     Returns:
         (uint8 index array, float32 distance array).
     """
-    best = np.full(lab.shape[:-1], np.inf, np.float32)  # smallest so far
-    index = np.zeros(lab.shape[:-1], np.uint8)  # its centre
-    for number, centre in enumerate(np.asarray(centres, np.float32)):
-        difference = lab - centre  # vectors towards this centre
-        distance = np.sqrt(np.einsum("...i,...i", difference, difference))
-        closer = distance < best  # ties keep the earlier centre
-        best[closer] = distance[closer]  # remember the new minimum
-        index[closer] = number  # and who holds it
-    return index, best
+    table = np.asarray(centres, np.float32)  # (K, 3)
+    pixels = lab.reshape(-1, 3).astype(np.float32, copy=False)
+    index = np.empty(len(pixels), np.uint8)  # winning centre
+    best = np.empty(len(pixels), np.float32)  # its distance
+    offsets = (table ** 2).sum(axis=1)  # |c|^2 per centre
+    for start in range(0, len(pixels), CHUNK_PIXELS):  # bounded memory
+        chunk = pixels[start:start + CHUNK_PIXELS]
+        squared = offsets - 2.0 * (chunk @ table.T)  # without |x|^2
+        winner = squared.argmin(axis=1)  # ties keep the earlier centre
+        difference = chunk - table[winner]  # exact distance again
+        stop = start + len(chunk)  # end of this chunk
+        index[start:stop] = winner
+        best[start:stop] = np.sqrt(
+            np.einsum("ij,ij->i", difference, difference))
+    return index.reshape(lab.shape[:-1]), best.reshape(lab.shape[:-1])

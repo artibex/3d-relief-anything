@@ -18,6 +18,7 @@ CONTINUUM_SHARE = 0.2  # smooth in-between pixels that prove a gradient
 CONTINUUM_DELTA_E = 12.0  # in-between pixels lie this close to the line
 MIN_BORDER_STEPS = 20  # shorter common borders prove nothing
 MIN_BORDER_SHARE = 0.03  # of the smaller colour's whole border
+SAMPLE_STRIDE = 3  # every third smooth pixel is enough evidence
 
 
 def hue_of(centre: np.ndarray) -> float | None:
@@ -48,13 +49,14 @@ def hue_turn(first: float, second: float) -> float:
 
 
 def compatible(first: np.ndarray, second: np.ndarray,
-               highlight_allowed: bool) -> bool:
+               first_shade_only: bool, second_shade_only: bool) -> bool:
     """Check whether two colours can be shades of one material.
 
     Args:
         first: Lab colour.
         second: Lab colour.
-        highlight_allowed: The grey one never forms a flat surface.
+        first_shade_only: The first one never forms a flat surface.
+        second_shade_only: Same for the second one.
 
     Returns:
         True for the same hue, close greys, or a highlight.
@@ -64,8 +66,9 @@ def compatible(first: np.ndarray, second: np.ndarray,
     if hue_one is None and hue_two is None:  # two greys
         return span <= NEUTRAL_MAX_L_SPAN
     if hue_one is None or hue_two is None:  # grey next to a colour
-        grey = first if hue_one is None else second
-        return (highlight_allowed and float(grey[0]) >= HIGHLIGHT_LIGHTNESS
+        grey, faint = ((first, first_shade_only) if hue_one is None
+                       else (second, second_shade_only))  # white field?
+        return (faint and float(grey[0]) >= HIGHLIGHT_LIGHTNESS
                 and span <= NEUTRAL_MAX_L_SPAN)
     return hue_turn(hue_one, hue_two) <= settings.SHADING_HUE_DEGREES
 
@@ -163,7 +166,8 @@ class ShadeGraph:
         self.shade_only = flat_share < SHADE_ONLY_FLAT_SHARE  # per colour
         self.counts = np.bincount(owner[owner >= 0], minlength=len(centres))
         self.soft, self.total = border_statistics(lab, owner, len(centres))
-        self.samples = lab[(owner >= 0) & soft_pixels(lab)]  # smooth only
+        smooth = lab[(owner >= 0) & soft_pixels(lab)]  # no sharp edges
+        self.samples = smooth[::SAMPLE_STRIDE]  # regular subsample
 
     def touching(self, first: int, second: int) -> bool:
         """True if two colours have a real common border.
@@ -190,19 +194,21 @@ class ShadeGraph:
             0 for no evidence, larger values are merged first.
         """
         one, two = self.centres[first], self.centres[second]
-        highlight = bool(self.shade_only[first] or self.shade_only[second])
-        if not compatible(one, two, highlight) or not self.touching(
+        faint = bool(self.shade_only[first]), bool(self.shade_only[second])
+        if not compatible(one, two, *faint) or not self.touching(
                 first, second):
             return 0.0
         soft = self.soft[first, second] / self.total[first, second]
         if soft >= settings.SHADING_SOFT_SHARE:  # the border is a ramp
             return 1.0 + float(soft)
         smaller = max(int(min(self.counts[first], self.counts[second])), 1)
-        between = continuum(self.samples, one, two) / smaller
+        between = (SAMPLE_STRIDE * continuum(self.samples, one, two)
+                   / smaller)  # scaled back to all pixels
         if between >= CONTINUUM_SHARE:  # many pixels lead across
             return 1.0 + min(between, 1.0)
         span = abs(float(one[0] - two[0]))  # lightness distance
-        return 0.5 if highlight and span <= SHADE_ONLY_MAX_L_SPAN else 0.0
+        shadow = any(faint) and span <= SHADE_ONLY_MAX_L_SPAN
+        return 0.5 if shadow else 0.0
 
 
 def fits_group(members: list, centres: np.ndarray) -> bool:
