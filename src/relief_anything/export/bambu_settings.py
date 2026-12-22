@@ -37,7 +37,9 @@ def load_template(key: str) -> dict:
 
     Args: key template key of the printer. Returns: template dict.
     """
-    return json.loads((RESOURCE_DIR / "bambu" / f"{key}.json").read_text(encoding="utf-8"))
+    return json.loads(
+        (RESOURCE_DIR / "bambu" / f"{key}.json").read_text(encoding="utf-8")
+    )
 
 
 def format_mm(value: float) -> str:
