@@ -361,6 +361,7 @@ def main() -> int:
     """
     parser = argparse.ArgumentParser(description="browser check of the interface")
     parser.add_argument("--out", type=Path, required=True, help="screenshot folder")
+    # Without a path Playwright uses its own download.
     parser.add_argument("--chromium", help="path of an installed Chromium")
     parser.add_argument("--url", help="check a running server instead of the fakes")
     # Screenshots go where the caller wants.
