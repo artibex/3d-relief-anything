@@ -107,27 +107,27 @@ def padding_px(inside: np.ndarray, shape: str, border_px: float) -> int:
     return math.ceil(border_px + extra) + PAD_EXTRA_PX
 
 
-def cropped_source(study: Study, shades: Shades) -> tuple:
-    """Upload limited to the motif and to the largest working size.
+def cropped_source(study: Study, shape: str) -> tuple:
+    """Upload limited to the motif, located on the analysis mask.
 
     Args:
         study: Image study.
-        shades: Shade table.
+        shape: Outline shape.
 
     Returns:
-        (RGBA crop, reduction factor already applied).
+        (RGBA crop, long side of the motif in crop pixels).
     """
-    reduced = study.rgba  # already limited to the working size
-    factor = reduced.shape[1] / study.size[0]  # 1 or smaller
-    _, inside = material_mask(reduced[..., :3], reduced[..., 3], study,
-                              shades)  # find the motif
-    if not inside.any():  # nothing left after removing the background
-        raise ReliefError("single_colour", "nothing to print in the image")
-    x0, y0, x1, y1 = motif_bounds(inside)  # tight box
-    rows, cols = inside.shape  # image size
-    x0, y0 = max(x0 - CROP_MARGIN_PX, 0), max(y0 - CROP_MARGIN_PX, 0)
-    x1, y1 = min(x1 + CROP_MARGIN_PX, cols), min(y1 + CROP_MARGIN_PX, rows)
-    return reduced[y0:y1, x0:x1], factor
+    source = study.rgba  # already limited to the working size
+    scale = source.shape[1] / study.inside.shape[1]  # mask -> source
+    x0, y0, x1, y1 = motif_bounds(study.inside)  # on the small mask
+    margin = CROP_MARGIN_PX + math.ceil(scale)  # one mask pixel of slack
+    rows, cols = source.shape[:2]  # image size
+    left = max(int(x0 * scale) - margin, 0)  # crop window
+    top = max(int(y0 * scale) - margin, 0)
+    right = min(math.ceil(x1 * scale) + margin, cols)
+    bottom = min(math.ceil(y1 * scale) + margin, rows)
+    long_px = motif_long_px(study.inside, shape) * scale  # estimate
+    return source[top:bottom, left:right], long_px
 
 
 def working_image(study: Study, shades: Shades, request: ReliefRequest,
@@ -145,9 +145,7 @@ def working_image(study: Study, shades: Shades, request: ReliefRequest,
         Working image.
     """
     motif_mm = motif_length_mm(request, long_side_mm)  # without border
-    crop, reduction = cropped_source(study, shades)  # motif only
-    _, rough = material_mask(crop[..., :3], crop[..., 3], study, shades)
-    long_px = motif_long_px(rough, request.outline)  # current length
+    crop, long_px = cropped_source(study, request.outline)  # motif only
     wanted = motif_mm / settings.WORK_PITCH_MM  # pixels the print needs
     target = min(max(long_px, wanted), settings.MAX_WORK_PX)
     if max_px:  # the preview works small: border included
@@ -155,14 +153,26 @@ def working_image(study: Study, shades: Shades, request: ReliefRequest,
     factor = target / long_px  # enlarge or reduce
     scaled = resize_image(crop, max(1, round(max(crop.shape[:2]) * factor)))
     px_mm = motif_mm / target  # pitch on the print
-    rgb, alpha = scaled[..., :3], scaled[..., 3]  # colour and opacity
-    lab, inside = material_mask(rgb, alpha, study, shades)
+    lab, inside = material_mask(scaled[..., :3], scaled[..., 3], study,
+                                shades)  # colours and material
     if not inside.any():  # very thin motif vanished while scaling
         raise ReliefError("empty_motif", "motif too fine for this size")
     border_mm = max(request.margin_mm, 0.0) + max(request.frame_mm, 0.0)
     pad = padding_px(inside, request.outline, border_mm / px_mm)
-    lab = rgb_to_lab(fill_outside(
-        smooth_image(rgb, study.mode), inside))  # no halo colours
+    calm = fill_outside(scaled[..., :3], inside)  # no halo colours
+    lab = rgb_to_lab(smooth_image(calm, study.mode))
     lab = np.pad(lab, ((pad, pad), (pad, pad), (0, 0)), mode="edge")
-    return Working(lab, np.pad(inside, pad), px_mm, factor * reduction,
-                   px_mm * factor * reduction)
+    total = factor * source_reduction(study)  # against the upload
+    return Working(lab, np.pad(inside, pad), px_mm, total, px_mm * total)
+
+
+def source_reduction(study: Study) -> float:
+    """Factor between the kept image and the upload.
+
+    Args:
+        study: Image study.
+
+    Returns:
+        1 or smaller.
+    """
+    return study.rgba.shape[1] / study.size[0]
