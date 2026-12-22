@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import hashlib  # vendored files
 import re  # keys and references
+from dataclasses import fields  # names of the settings
 from pathlib import Path  # static folder
 
 import pytest  # parametrised languages
 
 from relief_anything.web.app import STATIC_DIR
 from relief_anything.web.errors import STATUS_BY_CODE
+from relief_anything.web.settings import Settings
 
 KEY = re.compile(r"^  (\w+):", re.M)  # entries of a language file
 HTML = (STATIC_DIR / "index.html").read_text()
@@ -55,6 +57,13 @@ def test_scripts_use_relative_urls_only():
         assert not re.search(r"""(fetch|request)\(\s*[`'"]/""", text), script.name
         # Nothing is loaded from a CDN.
         assert "https://" not in text, script.name
+
+
+def test_readme_documents_every_setting():
+    """A new limit cannot be added without telling the operator."""
+    readme = (STATIC_DIR.parents[3] / "README.md").read_text()
+    for item in fields(Settings):
+        assert f"`RELIEF_{item.name.upper()}`" in readme, item
 
 
 def test_vendored_library_matches_its_record():

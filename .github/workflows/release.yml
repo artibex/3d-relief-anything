@@ -1,0 +1,86 @@
+# Publishes ghcr.io/artibex/3d-relief-anything from main and from tags v*.
+# Every architecture is built, smoke tested and scanned before its push.
+name: Release image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/artibex/3d-relief-anything
+
+jobs:
+  # Nothing is published when a check fails.
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  # One native runner per architecture, so the smoke test really executes.
+  image:
+    needs: checks
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: >-
+          make image ENGINE=docker SECURITY_REFRESH="${GITHUB_RUN_ID}"
+          IMAGE="${IMAGE}:sha-${GITHUB_SHA}-${{ matrix.arch }}"
+      - name: Smoke test
+        run: make smoke ENGINE=docker IMAGE="${IMAGE}:sha-${GITHUB_SHA}-${{ matrix.arch }}"
+      - name: Vulnerability scan
+        run: make scan ENGINE=docker IMAGE="${IMAGE}:sha-${GITHUB_SHA}-${{ matrix.arch }}"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Exactly the tested image is pushed.
+      - name: Push
+        run: docker push "${IMAGE}:sha-${GITHUB_SHA}-${{ matrix.arch }}"
+
+  # One multi-arch name over the two tested images.
+  manifest:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - name: Create the manifest list
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          tag_options=()
+          while IFS= read -r tag; do tag_options+=(--tag "$tag"); done <<< "$TAGS"
+          docker buildx imagetools create "${tag_options[@]}" \
+            "${IMAGE}:sha-${GITHUB_SHA}-amd64" "${IMAGE}:sha-${GITHUB_SHA}-arm64"

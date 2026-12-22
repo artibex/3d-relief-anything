@@ -1,0 +1,12 @@
+# Replace the host name. Authelia must be reachable as authelia:9091.
+relief.example.org {
+	forward_auth authelia:9091 {
+		uri /api/authz/forward-auth
+		copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+	}
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 21MB
+	}
+	reverse_proxy relief-anything:8000
+}
