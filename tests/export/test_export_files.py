@@ -343,7 +343,10 @@ def test_meshes_off_the_origin_are_moved_to_their_place(tmp_path):
 @pytest.mark.parametrize(
     ("change", "code"),
     [
-        ({"filaments": (Filament("a", "red"), Filament("b", "#000000"))}, "invalid_colour"),
+        (
+            {"filaments": (Filament("a", "red"), Filament("b", "#000000"))},
+            "invalid_colour",
+        ),
         ({"filaments": (Filament("a", "#000000"),) * 9}, "too_many_colours"),
         ({"plates": ()}, "empty_model"),
     ],

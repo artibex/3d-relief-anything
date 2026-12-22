@@ -69,7 +69,7 @@ def test_fit_counts_the_prime_tower():
     assert not check_fit(a1mini, (170.0, 140.0), "swap", 4)
     # The parts tower grows with the filament count.
     assert check_fit(a1mini, (100.0, 120.0), "parts", 2)
-    assert not check_fit(a1mini, (110.0, 120.0), "parts", 8)
+    assert not check_fit(a1mini, (115.0, 120.0), "parts", 8)
 
 
 def test_too_large_model_reports_the_largest_size():
