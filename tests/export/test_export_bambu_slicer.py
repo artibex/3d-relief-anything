@@ -14,13 +14,17 @@ import shutil  # find the slicer
 import sys  # import the developer tools
 from pathlib import Path  # files
 
+# Test helpers of this folder.
 import pytest
 from export_files import settings
 from export_gcode import Scan, outside_moves, scan
 from export_models import BASE_MM, STEP_MM, stepped_model
 
+# The package under test.
 from relief_anything.contracts import VariantModel
 from relief_anything.export import get_printer, write_variant
+
+# Catalogue and layout give the expectations.
 from relief_anything.export.bambu_settings import load_template
 from relief_anything.export.catalogue import get_spec
 from relief_anything.export.layout import require_placement
@@ -79,7 +83,9 @@ def _template_lines(machine: str) -> set[str]:
 
     Args: machine preset name. Returns: set of lines.
     """
+    # These lines are the only ones allowed to leave the bed.
     lines = set()
+    # Every G-code block of machine and includes.
     for name, value in bambu_presets.resolve_preset("machine", machine).items():
         if name.endswith("gcode") and isinstance(value, str):
             lines |= {" ".join(row.split(";")[0].split()) for row in value.splitlines()}
@@ -113,6 +119,7 @@ def _check_layers(result: Scan, model: VariantModel) -> None:
     """
     top = BASE_MM + STEP_MM * (len(model.filaments) - 1)
     count = round((top - model.first_layer_mm) / model.layer_mm) + 1
+    # No layer may be missing or added.
     expected = [model.first_layer_mm + i * model.layer_mm for i in range(count)]
     assert result.layers == pytest.approx(expected, abs=1e-3)
 
@@ -123,12 +130,15 @@ def _check_bands(result: Scan, model: VariantModel) -> None:
     Args: result scan; model layer variant. Returns: nothing.
     """
     used = {}
+    # Collect the tools of every layer.
     for segment in result.of("model"):
         used.setdefault(segment.z, set()).add(segment.tool)
+    # Every layer has model extrusions.
     assert sorted(used) == pytest.approx(result.layers)
     for height, tools in used.items():
         passed = [c for c in model.colour_changes if height >= c.print_z_mm - 1e-3]
         wanted = passed[-1].filament_index if passed else 0
+        # The band decides the only allowed filament.
         assert tools == {wanted}, f"layer at {height}"
     changes = [z for z, _ in result.changes if z > model.first_layer_mm + 1e-3]
     assert changes == pytest.approx([c.print_z_mm for c in model.colour_changes])
@@ -149,6 +159,7 @@ def _check_parts(
     step = min(size) / (2 * count + 2)  # ring width of the test model
     used, wrong = {}, []
     for segment in result.of("model"):
+        # Position of the line middle inside the model.
         x_mm = (segment.start[0] + segment.end[0]) / 2 - corner[0]
         y_mm = (segment.start[1] + segment.end[1]) / 2 - corner[1]
         inset = min(x_mm, y_mm, size[0] - x_mm, size[1] - y_mm)
@@ -161,9 +172,11 @@ def _check_parts(
         }  # fmt: skip
         if segment.tool not in allowed:
             wrong.append((segment.z, segment.tool, round(inset, 2)))
+    # No line may use a foreign filament.
     assert not wrong, wrong[:5]
     for height, tools in used.items():
         middle = height - model.layer_mm / 2
+        # A layer must also use every colour that reaches it.
         present = {k for k in range(1, count) if middle < BASE_MM + STEP_MM * k}
         assert tools == (present if middle > BASE_MM else {0}), f"layer {height}"
 
@@ -177,13 +190,16 @@ def _check_bed(
     the nozzle. Returns: nothing.
     """
     spec = get_spec(get_printer(f"bambu_{key}"))
+    # The dual nozzle bed starts inside its plate.
     low_x, low_y = spec.origin_mm
     high_x, high_y = low_x + spec.info.bed_mm[0], low_y + spec.info.bed_mm[1]
+    # The model lands where the layout put it.
     model = _box(result.of("model"), offset)
     assert model == pytest.approx(
         (corner[0], corner[1], corner[0] + size[0], corner[1] + size[1]), abs=0.5
     )
     tower = _box(result.of("tower"), offset)
+    # Nothing may hang over the usable bed.
     for box in (model, tower):
         assert box[0] >= low_x and box[1] >= low_y
         assert box[2] <= high_x and box[3] <= high_y
@@ -200,10 +216,12 @@ def test_bambu_studio_slices_the_project_as_intended(tmp_path, key, variant, cou
     """Real slice of a multi-plate project, checked plate by plate."""
     model = stepped_model(variant, count, _sizes(key, count))
     printer = get_printer(f"bambu_{key}")
+    # The project is the first file.
     project = write_variant(model, printer, "t", tmp_path)[0].path
     report = _slice(project)
     assert report["error_string"] == "Success."
     assert len(report["sliced_plates"]) == len(model.plates)
+    # Printer facts that each plate is checked against.
     spec = get_spec(printer)
     offset = _nozzle_offset(project)
     official = _template_lines(PRINTERS[key][0])
@@ -212,16 +230,19 @@ def test_bambu_studio_slices_the_project_as_intended(tmp_path, key, variant, cou
     ):
         assert sliced.get("warning_message", "") == ""
         gcode = tmp_path / f"plate_{number}.gcode"
+        # The manual support switch must create nothing.
         assert "; FEATURE: Support" not in gcode.read_text(errors="replace")
         result = scan(gcode)
         size = plate.size_mm[:2]
         corner = require_placement(spec, size, variant, count).model
         traced = (corner[0] - offset[0], corner[1] - offset[1])  # G-code corner
         _check_layers(result, model)
+        # Colour is checked by position or by height.
         if variant == "parts":
             _check_parts(result, model, traced, size)
         else:
             _check_bands(result, model)
+        # Then placement, tower and travel.
         _check_bed(result, key, corner, size, offset)
         assert outside_moves(gcode, spec.plate_mm) <= official
 
@@ -231,6 +252,7 @@ def test_project_holds_the_printer_gcode(tmp_path, key):
     """The machine G-code equals the installed preset with its templates."""
     model = stepped_model("two", 2)
     project = write_variant(model, get_printer(f"bambu_{key}"), "t", tmp_path)[0].path
+    # Compare with a fresh resolution of the preset.
     written = settings(project)
     preset = bambu_presets.resolve_preset("machine", PRINTERS[key][0])
     for name in GCODE_KEYS:
@@ -243,6 +265,7 @@ def test_settings_equal_the_cli_export(tmp_path, key, variant, count):
     """Key by key the project settings are what Bambu Studio itself writes."""
     model = stepped_model(variant, count, (80.0,))
     project = write_variant(model, get_printer(f"bambu_{key}"), "t", tmp_path)[0].path
+    # Export the same input with the CLI.
     mine = settings(project)
     machine, layer_process, parts_process, filament = PRINTERS[key]
     theirs = bambu_presets.export_project(
@@ -259,5 +282,6 @@ def test_settings_equal_the_cli_export(tmp_path, key, variant, count):
     different = {
         name for name in set(mine) | set(theirs) if mine.get(name) != theirs.get(name)
     }
+    # Anything else would be a mistake in the generator.
     assert different - INTENDED_DIFFERENCES == set()
     assert set(load_template(key)["layers"]) == set(mine)

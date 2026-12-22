@@ -66,9 +66,11 @@ def _change_lines(model: VariantModel, texts: dict) -> list[str]:
     base = model.plates[0].parts[0].filament_index
     lines = [texts["changes"]]
     lines.append(texts["start"].format(filament=_filament_label(model, base)))
+    # Slicers show layer numbers, so name both.
     for change in sorted(model.colour_changes, key=lambda item: item.print_z_mm):
         number = layer_number(change.print_z_mm, model.first_layer_mm, model.layer_mm)
         label = _filament_label(model, change.filament_index)
+        # Two decimals match the height shown in the preview.
         z_text = f"{change.print_z_mm:.2f}"
         lines.append(texts["change"].format(number=number, z=z_text, filament=label))
     return [*lines, texts["manual"]]
@@ -83,6 +85,7 @@ def _language_block(
     Returns: lines.
     """
     texts = TEXTS[language]
+    # Sentence templates are filled per language.
     heights = {
         "first": f"{model.first_layer_mm:g}",
         "layer": f"{model.layer_mm:g}",
@@ -91,6 +94,7 @@ def _language_block(
     lines += [
         f"  {_filament_label(model, index)}" for index in range(len(model.filaments))
     ]
+    # Changes first, then where to find the files.
     lines += ["", *_change_lines(model, texts), "", texts["folders"]]
     lines += [f"  {folder}/: {', '.join(files)}" for folder, files in folders.items()]
     return [*lines, "", texts["import"]]

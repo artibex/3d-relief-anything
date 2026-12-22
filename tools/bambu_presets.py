@@ -49,6 +49,7 @@ def resolve_preset(kind: str, name: str) -> dict:
     # Includes carry the printer's own G-code and must never be skipped.
     for template in preset.get("include", []):
         included = resolve_preset(kind, template)
+        # The template must not rename the preset that includes it.
         for key in TEMPLATE_META_KEYS:
             included.pop(key, None)
         merged.update(included)
@@ -113,6 +114,7 @@ def export_project(
         preset = resolve_preset("filament", filament)
         preset["filament_colour"] = [colour]
         presets[f"filament_{slot}"] = preset
+    # The CLI reads resolved presets from files.
     for label, preset in presets.items():
         (work_dir / f"{label}.json").write_text(json.dumps(preset))
     filaments = ";".join(f"filament_{slot}.json" for slot in range(len(colours)))

@@ -10,9 +10,12 @@ from pathlib import Path  # target file
 
 import numpy as np  # binary records
 
+# Data types and the shared archive writer.
 from relief_anything.contracts import VariantModel
 from relief_anything.export.archive import add_entry, create_archive
 from relief_anything.export.bodies import Body
+
+# Safe entry names and the print notes.
 from relief_anything.export.naming import safe_name
 from relief_anything.export.print_notes import print_notes
 
@@ -36,6 +39,7 @@ def stl_chunks(vertices: np.ndarray, faces: np.ndarray) -> Iterator[bytes]:
     for start in range(0, len(faces), CHUNK_FACES):
         corners = points[np.asarray(faces[start : start + CHUNK_FACES], np.int64)]
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        # STL wants unit normals.
         lengths = np.linalg.norm(normals, axis=1, keepdims=True)
         records = np.zeros(len(corners), dtype=STL_RECORD)
         # Degenerate triangles keep a zero normal instead of dividing by zero.
@@ -72,8 +76,10 @@ def write_stl_zip(
         for folder, bodies in zip(folders, bodies_per_plate, strict=True)
     }
     with create_archive(path) as archive:
+        # Notes first, so they are seen when unpacking.
         add_entry(archive, NOTES_NAME, print_notes(model, listing))
         for folder, bodies in zip(folders, bodies_per_plate, strict=True):
             for body in bodies:
+                # The entry name is made of safe names only.
                 entry = f"{folder}/{stl_name(model, body.filament_index)}"
                 add_entry(archive, entry, stl_chunks(body.vertices, body.faces))

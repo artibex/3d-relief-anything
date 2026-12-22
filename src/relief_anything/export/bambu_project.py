@@ -13,6 +13,7 @@ import zipfile  # 3MF is a ZIP archive
 from collections.abc import Iterator  # chunked mesh files
 from pathlib import Path  # target file
 
+# Data types and the shared package writers.
 from relief_anything.contracts import PlateModel, VariantModel
 from relief_anything.export.archive import (
     CORE_NS,
@@ -29,6 +30,8 @@ from relief_anything.export.bambu_settings import (
     load_template,
     project_settings,
 )
+
+# Printer data, layout, mesh text and escaping.
 from relief_anything.export.catalogue import PrinterSpec
 from relief_anything.export.layout import Placement, plate_origin
 from relief_anything.export.mesh_xml import object_xml
@@ -62,6 +65,7 @@ def _mesh_file(plate: PlateModel, first_id: int) -> Iterator[bytes]:
     yield (
         f'{XML_HEAD}<model unit="millimeter" {MODEL_NAMESPACES}>\n<resources>\n'
     ).encode()
+    # Part ids continue across plates.
     for offset, part in enumerate(plate.parts):
         yield from object_xml(first_id + offset, [(part.vertices, part.faces)], "")
     yield b"</resources>\n<build/>\n</model>\n"
@@ -195,6 +199,7 @@ def _model_settings(model: VariantModel) -> str:
     objects = "".join(
         _object_config(model, index, ids) for index, ids in enumerate(numbering)
     )
+    # Bambu expects all objects before the first plate.
     plates = "".join(
         _plate_config(model, index, object_id)
         for index, (_, object_id) in enumerate(numbering)
@@ -264,11 +269,14 @@ def write_bambu_project(
     settings = project_settings(spec.template, _settings_choice(model, placements))
     root = _root_model(model, spec, placements, f"BambuStudio-{version}")
     with create_archive(path) as archive:
+        # Geometry first, then the descriptions that refer to it.
         add_package_parts(archive)
         add_entry(archive, MODEL_ENTRY, root)
+        # The root model finds its mesh files through these.
         relations = _mesh_relationships(len(model.plates))
         add_entry(archive, "3D/_rels/3dmodel.model.rels", relations)
         _add_meshes(archive, model.plates)
+        # Filament per part and the printer and process settings.
         add_entry(archive, "Metadata/model_settings.config", _model_settings(model))
         text = json.dumps(settings, indent=1)
         add_entry(archive, "Metadata/project_settings.config", text)

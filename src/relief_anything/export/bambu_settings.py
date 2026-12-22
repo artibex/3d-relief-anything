@@ -92,6 +92,7 @@ def project_settings(template_key: str, choice: SettingsChoice) -> dict:
     """
     template = load_template(template_key)
     count = len(choice.colours)
+    # Template first, then what this build changes.
     settings = _base_settings(template, choice.parts, count)
     changed = _changed_values(settings, choice)
     settings.update(changed)

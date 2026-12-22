@@ -13,12 +13,16 @@ import shutil  # find the programs
 import subprocess  # run the slicer
 from pathlib import Path  # files
 
+# Helpers and the package under test.
 import pytest
+
+# G-code reader and test models.
 from export_gcode import scan
 from export_models import stepped_model
 
 from relief_anything.export import get_printer, write_variant
 
+# Where PrusaSlicer comes from.
 IMAGE = os.environ.get("RELIEF_PRUSA_SLICER_IMAGE", "")
 NATIVE = shutil.which("prusa-slicer")
 REPEATS = 3  # the tool change code once depended on uninitialised memory
@@ -64,11 +68,14 @@ def test_prusaslicer_prints_the_intended_colours(tmp_path, printer_id, variant, 
     model = stepped_model(variant, count, (100.0,))
     files = write_variant(model, get_printer(printer_id), "t", tmp_path)
     project = next(f.path for f in files if f.kind == "prusa_3mf")
+    # Slice repeatedly where the tower is involved.
     gcode = project.with_suffix(".gcode")
+    # Undefined memory shows only now and then.
     for _ in range(REPEATS if variant == "parts" else 1):
         _slice(project)
         assert not BROKEN_MOVE.search(gcode.read_text(errors="replace"))
     result = scan(gcode)
+    # No extrusion may leave the bed.
     bed_x, bed_y = get_printer(printer_id).bed_mm
     for segment in result.segments:
         if segment.group != "custom":
@@ -77,6 +84,7 @@ def test_prusaslicer_prints_the_intended_colours(tmp_path, printer_id, variant, 
     steps = [b - a for a, b in zip(result.layers, result.layers[1:], strict=False)]
     assert result.layers[0] == pytest.approx(model.first_layer_mm)
     assert steps == pytest.approx([model.layer_mm] * len(steps))
+    # Tool changes for parts, M600 for layer variants.
     if variant == "parts":
         _check_tools(result, count)
     else:
@@ -94,9 +102,11 @@ def _check_tools(result, count: int) -> None:
     heights = {}
     for segment in result.of("model"):
         heights.setdefault(segment.tool, []).append(segment.z)
+    # All filaments appear.
     assert sorted(heights) == list(range(count))
     # Test model: base to 2.0 mm, colour k (from 1) up to 2.0 + 0.6 k mm.
     assert (min(heights[0]), max(heights[0])) == pytest.approx((0.2, 2.0))
+    # Every column starts above the base.
     for tool in range(1, count):
         low, high = min(heights[tool]), max(heights[tool])
         assert (low, high) == pytest.approx((2.2, 2.0 + 0.6 * tool))

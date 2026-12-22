@@ -61,6 +61,7 @@ def layer_plate(count: int, width: float, depth: float) -> tuple[MeshPart, ...]:
     step = min(width, depth) / (2 * count + 2)  # ring width of one colour
     tops = _tops(count)
     solid = _block(width, depth, 0.0, 0.0, tops[0])
+    # Each further colour is a smaller slab on top.
     for k in range(1, count):
         solid += _block(width, depth, k * step, tops[k - 1], tops[k])
     return (_part("relief", 0, solid),)
@@ -94,6 +95,7 @@ def stepped_model(
     """
     parts_mode = variant == "parts"
     layer_mm = PARTS_LAYER_MM if parts_mode else LAYER_MM
+    # Both builders share the tops, so heights agree.
     build = colour_parts if parts_mode else layer_plate
     tops = _tops(count)
     plates = tuple(

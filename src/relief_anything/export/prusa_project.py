@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Iterator  # chunked model file
 from pathlib import Path  # target file
 
+# Data types and the shared package writers.
 from relief_anything.contracts import PlateModel, VariantModel
 from relief_anything.export.archive import (
     CORE_NS,
@@ -23,8 +24,12 @@ from relief_anything.export.archive import (
     add_package_parts,
     create_archive,
 )
+
+# Bodies, printer data and mesh text.
 from relief_anything.export.bodies import Body
 from relief_anything.export.catalogue import PrinterSpec
+
+# Placement, mesh text and escaping.
 from relief_anything.export.layout import Placement
 from relief_anything.export.mesh_xml import object_xml
 from relief_anything.export.naming import xml_attribute
@@ -74,6 +79,7 @@ def _model_file(volumes: list, placement: Placement) -> Iterator[bytes]:
     ).encode()
     meshes = [(vertices, faces) for _, _, vertices, faces in volumes]
     yield from object_xml(OBJECT_ID, meshes, "")
+    # The single build item places the model on the bed.
     x_mm, y_mm = placement.model
     yield (
         "</resources>\n<build>\n"
@@ -97,6 +103,7 @@ def _model_config(title: str, volumes: list) -> str:
     """
     blocks, first_triangle = [], 0
     for name, extruder, _, faces in volumes:
+        # Volumes are consecutive triangle ranges of the one mesh.
         last_triangle = first_triangle + len(faces) - 1
         blocks.append(
             f'<volume firstid="{first_triangle}" lastid="{last_triangle}">\n'
@@ -231,12 +238,15 @@ def write_prusa_project(
     """
     volumes = _volumes(model, plate, bodies)
     with create_archive(path) as archive:
+        # The geometry and which triangles belong to which filament.
         add_package_parts(archive)
         add_entry(archive, MODEL_ENTRY, _model_file(volumes, placement))
         title = f"Relief {plate.title}"
         add_entry(archive, MODEL_CONFIG_ENTRY, _model_config(title, volumes))
+        # Settings, then the changes or the tower of the variant.
         config = _config_values(model, spec, placement)
         add_entry(archive, CONFIG_ENTRY, _config_file(config))
+        # Layer variants change by height, parts need the tower.
         if model.variant != "parts" and model.colour_changes:
             add_entry(archive, CHANGES_ENTRY, change_file(model))
         elif placement.tower:

@@ -65,6 +65,7 @@ def formula_volume(source: str, target: str) -> int:
     old, new = _channels(source), _channels(target)
     old_hsv = colorsys.rgb_to_hsv(*(float(value) for value in old))
     new_hsv = colorsys.rgb_to_hsv(*(float(value) for value in new))
+    # Hue and saturation decide the first side of the triangle.
     hue_distance = _hue_distance(old_hsv, new_hsv)
     # Going brighter needs much more purging than going darker.
     old_light, new_light = _luminance(old), _luminance(new)
@@ -72,6 +73,7 @@ def formula_volume(source: str, target: str) -> int:
         light_part = (new_light - old_light) ** np.float32(0.7) * np.float32(560)
     else:
         light_part = (old_light - new_light) * np.float32(80)
+        # Purging towards a dark colour hides most hue differences.
         value_mix = np.float32(0.67 * new_hsv[2] + 0.33 * old_hsv[2])
         hue_distance = min(value_mix, hue_distance)
     hue_part = np.float32(230) * hue_distance
@@ -93,6 +95,7 @@ def _table(file_name: str) -> tuple[tuple[str, ...], np.ndarray, dict]:
     pairs = {}
     for line in lines[3:]:
         if line.strip():
+            # Direction matters: A to B differs from B to A.
             source, target, volume = line.split()
             pairs[source, target] = int(volume)
     return colours, _lab(colours), pairs
@@ -132,6 +135,7 @@ def nozzle_minimum(settings: dict) -> int:
         switched_on = settings["long_retractions_when_cut"][0]
     if distance == "nil":
         distance = settings["retraction_distances_when_cut"][0]
+    # The retracted piece stays solid and needs no purging.
     if switched_on == "1":
         volume -= FILAMENT_AREA_MM2 * float(distance)
     return int(volume)
@@ -145,6 +149,7 @@ def flush_matrix(colours: list[str], settings: dict) -> list[str]:
     """
     file_name, included = DATASETS[settings["nozzle_flush_dataset"][0]]
     table_colours, table_lab, pairs = _table(file_name)
+    # Match every colour once, not once per pair.
     minimum = nozzle_minimum(settings)
     matches = [_measured_colour(c, table_colours, table_lab) for c in colours]
     block = []
@@ -156,6 +161,7 @@ def flush_matrix(colours: list[str], settings: dict) -> list[str]:
             elif measured is None:
                 volume = formula_volume(source, target)
                 if included and target.upper() == "#000000":
+                    # Observed in the CLI export of the H2D.
                     volume = int(volume * DUAL_BLACK_FACTOR)
                 volume += minimum
             else:  # the dual nozzle tables already contain the nozzle volume

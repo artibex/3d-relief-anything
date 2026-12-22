@@ -42,6 +42,7 @@ def _solid(part: MeshPart) -> Manifold:
         vert_properties=np.array(part.vertices, dtype=np.float64, order="C"),
         tri_verts=np.array(part.faces, dtype=np.uint64, order="C"),
     )
+    # manifold3d reports open or inverted meshes by status.
     solid = Manifold(mesh)
     if solid.status() != Error.NoError:
         raise ReliefError("invalid_mesh", f"{part.name} is not a closed solid")
@@ -64,6 +65,7 @@ def _cut_band(solid: Manifold, band: Band) -> Manifold:
     """
     if band.z_low > 0:
         solid = solid.trim_by_plane((0.0, 0.0, 1.0), band.z_low)
+    # Keep what lies below the upper change.
     if np.isfinite(band.z_high):
         solid = solid.trim_by_plane((0.0, 0.0, -1.0), -band.z_high)
     return solid
@@ -91,6 +93,7 @@ def _merged(filament_index: int, solids: list[Manifold]) -> Body:
     Args: filament_index; solids non-empty list. Returns: Body.
     """
     total = solids[0]
+    # A filament can own several bands or parts.
     for solid in solids[1:]:
         total = total + solid
     return _body(filament_index, total)
@@ -104,6 +107,7 @@ def colour_bodies(model: VariantModel, plate: PlateModel) -> list[Body]:
     if model.variant != "parts":
         solids = _band_solids(model, plate)
         return [_merged(index, solids[index]) for index in sorted(solids)]
+    # Parts variant: the meshes are already separated by colour.
     grouped: dict[int, list[MeshPart]] = {}
     for part in plate.parts:
         grouped.setdefault(part.filament_index, []).append(part)

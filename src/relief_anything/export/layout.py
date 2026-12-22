@@ -55,6 +55,7 @@ def tower_size(
     extra = filament_count - 2  # filaments beyond the first pair
     if spec.is_bambu:
         side = BAMBU_LAYER_TOWER_MM
+        # Parts print several colours per layer and need a larger tower.
         if variant == "parts":
             side = BAMBU_PARTS_TOWER_MM + BAMBU_PARTS_STEP_MM * extra
         return side, side
@@ -88,6 +89,7 @@ def _place_front(
     too_wide = size[0] > bed_x - 2 * EDGE_MARGIN_MM + TOLERANCE_MM
     if too_wide or highest < lowest - TOLERANCE_MM:
         return None
+    # Centred in y unless the tower needs the room.
     y_mm = min(max((bed_y - size[1]) / 2, lowest), highest)
     tower_x = _tower_corner_x(spec, TOWER_X_MM)
     return Placement(((bed_x - size[0]) / 2, y_mm), (tower_x, FRONT_MARGIN_MM))
@@ -103,11 +105,14 @@ def _place_beside(
     """
     bed_x, bed_y = spec.info.bed_mm
     tower_x = _tower_corner_x(spec, BESIDE_TOWER_X_MM)
+    # The model may move between the tower and the right edge.
     leftmost = tower_x + tower[0] + TOWER_GAP_MM
     rightmost = bed_x - EDGE_MARGIN_MM - size[0]
+    # Beside the tower the whole bed depth is available.
     too_deep = size[1] > bed_y - 2 * EDGE_MARGIN_MM + TOLERANCE_MM
     if too_deep or rightmost < leftmost - TOLERANCE_MM:
         return None
+    # Centred in x unless that would hit the tower.
     x_mm = min(max((bed_x - size[0]) / 2, leftmost), rightmost)
     return Placement((x_mm, (bed_y - size[1]) / 2), (tower_x, FRONT_MARGIN_MM))
 
@@ -119,6 +124,7 @@ def _place_alone(spec: PrinterSpec, size: tuple[float, float]) -> Placement | No
     Returns: Placement in bed coordinates, or None if it does not fit.
     """
     bed = spec.info.bed_mm
+    # Both sides keep the edge margin.
     limit = [bed[axis] - 2 * EDGE_MARGIN_MM + TOLERANCE_MM for axis in (0, 1)]
     if size[0] > limit[0] or size[1] > limit[1]:
         return None
@@ -141,11 +147,13 @@ def place(
         found = _place_front(spec, size_mm, tower) or _place_beside(
             spec, size_mm, tower
         )
+    # The caller turns this into a readable error.
     if found is None:
         return None
     # The usable bed may start inside the plate (dual nozzle printers).
     shift_x, shift_y = spec.origin_mm
     model = (found.model[0] + shift_x, found.model[1] + shift_y)
+    # The tower moves with the usable bed as well.
     if found.tower is None:
         return Placement(model, None)
     return Placement(model, (found.tower[0] + shift_x, found.tower[1] + shift_y))
@@ -165,6 +173,7 @@ def largest_fit(
     # Bisect the scale; 30 steps are far below 0.01 mm.
     for _ in range(30):
         scale = (low + high) / 2
+        # Fitting sizes raise the lower end of the search.
         if place(spec, (size_mm[0] * scale, size_mm[1] * scale), tower):
             low = scale
         else:
@@ -213,6 +222,7 @@ def plate_origin(index: int, count: int, spec: PrinterSpec) -> tuple[float, floa
     Returns: (x, y); further rows lie at negative y.
     """
     row, column = divmod(index, plate_columns(count))
+    # Bambu counts plates row by row from the top left.
     stride_x = spec.plate_mm[0] * PLATE_GAP_FACTOR
     stride_y = spec.plate_mm[1] * PLATE_GAP_FACTOR
     return column * stride_x, -row * stride_y

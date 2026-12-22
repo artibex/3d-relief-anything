@@ -39,6 +39,7 @@ def mesh_xml(meshes: list[Mesh]) -> Iterator[bytes]:
     Returns: iterator of encoded chunks.
     """
     yield b"<mesh>\n<vertices>\n"
+    # All vertices come before the first triangle.
     for vertices, _ in meshes:
         yield from row_chunks(VERTEX_ROW, np.asarray(vertices, dtype=np.float64))
     yield b"</vertices>\n<triangles>\n"

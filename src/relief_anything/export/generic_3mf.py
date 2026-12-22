@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator  # chunked model file
 from pathlib import Path  # target file
 
+# Data types and the shared package writers.
 from relief_anything.contracts import Filament, PlateModel, VariantModel
 from relief_anything.export.archive import (
     CORE_NS,
@@ -19,6 +20,8 @@ from relief_anything.export.archive import (
     add_package_parts,
     create_archive,
 )
+
+# Coloured bodies and their XML.
 from relief_anything.export.bodies import Body
 from relief_anything.export.mesh_xml import object_xml
 from relief_anything.export.naming import xml_attribute
@@ -62,12 +65,14 @@ def _model_file(
         f'xmlns:m="{MATERIAL_NS}">\n<resources>\n{_properties_xml(model.filaments)}'
     )
     yield head.encode()
+    # One mesh object per filament, coloured through pid/pindex.
     for offset, body in enumerate(bodies):
         filament = model.filaments[body.filament_index]
         attributes = (
             f" name={xml_attribute(f'{filament.name} {filament.hex}')}"
             f' pid="{COLOURS_ID}" pindex="{body.filament_index}"'
         )
+        # The mesh text is streamed, it can be large.
         meshes = [(body.vertices, body.faces)]
         yield from object_xml(FIRST_OBJECT_ID + offset, meshes, attributes)
     # One assembly keeps the heights; separate items would be dropped to the bed.

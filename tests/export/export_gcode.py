@@ -48,6 +48,7 @@ def _group(feature: str) -> str:
     lowered = feature.lower()
     if "tower" in lowered:
         return "tower"
+    # Skirt and brim are helpers, not part of the model.
     if "brim" in lowered or "skirt" in lowered:
         return "brim"
     return "custom" if lowered == "custom" else "model"
@@ -58,6 +59,7 @@ def _marker(line: str, markers: tuple[str, ...]) -> str | None:
 
     Args: line; markers prefixes. Returns: value or None.
     """
+    # Bambu and Prusa word their markers differently.
     for marker in markers:
         if line.startswith(marker):
             return line[len(marker) :].strip()
@@ -75,6 +77,7 @@ def scan(path: Path) -> Scan:
         if line.startswith(";"):
             height = _marker(line, LAYER_MARKERS)
             feature = _marker(line, FEATURE_MARKERS)
+            # A layer or feature comment changes the running state.
             if height is not None:
                 result.layers.append(float(height))
             elif feature is not None:
@@ -90,11 +93,14 @@ def scan(path: Path) -> Scan:
             if result.layers and moved and float(words.get("E", 0)) > 0:
                 z = result.layers[-1]
                 result.segments.append(Segment(z, tool, group, position, target))
+            # Remember where the next move starts.
             position = target
         elif line.startswith("M600"):
             result.pauses.append(result.layers[-1])
+        # Service tool numbers are not filament changes.
         elif match := TOOL_CHANGE.match(line):
             selected = int(match.group(1))
+            # Repeating the active tool is no change.
             if selected < MAX_TOOL and selected != tool:
                 tool = selected
                 result.changes.append((result.layers[-1] if result.layers else 0, tool))
@@ -107,14 +113,17 @@ def outside_moves(path: Path, bed: tuple[float, float]) -> set[str]:
     Args: path G-code; bed (width, depth) of the whole plate.
     Returns: distinct comment-free lines.
     """
+    # Relative moves say nothing about the bed.
     outside, relative = set(), False
     for line in path.read_text(errors="replace").splitlines():
         code = " ".join(line.split(";")[0].split())
         if code.startswith(("G91", "G90")):
             relative = code.startswith("G91")
         elif not relative and code.startswith(("G0 ", "G1 ", "G2 ", "G3 ")):
+            # Only absolute X and Y can leave the plate.
             words = dict(AXIS.findall(code))
             limits = zip("XY", bed, strict=True)
+            # One axis outside is enough.
             if any(
                 axis in words and not 0 <= float(words[axis]) <= size
                 for axis, size in limits

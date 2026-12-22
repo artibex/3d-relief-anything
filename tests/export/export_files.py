@@ -45,6 +45,7 @@ def all_xml_parses(path: Path) -> int:
     """
     markup = (".model", ".rels", ".xml")
     wanted = [name for name in names(path) if name.endswith(markup)]
+    # A parse error here fails the calling test.
     for name in wanted:
         xml(path, name)
     return len(wanted)
@@ -56,10 +57,12 @@ def meshes(root: ElementTree.Element) -> dict[str, trimesh.Trimesh]:
     Args: root <model>. Returns: object id -> mesh, vertices merged by position.
     """
     found = {}
+    # Only objects with a mesh of their own count.
     for element in root.iterfind("core:resources/core:object", NS):
         mesh = element.find("core:mesh", NS)
         if mesh is None:
             continue
+        # Vertex and triangle tables as written in the file.
         vertices = np.array(
             [
                 [float(v.get(a)) for a in "xyz"]
@@ -82,6 +85,7 @@ def stl_meshes(path: Path, folder: str) -> dict[str, trimesh.Trimesh]:
     Args: path ZIP; folder name. Returns: file name -> mesh.
     """
     found = {}
+    # Each entry of the folder is one binary STL.
     for name in names(path):
         if name.startswith(f"{folder}/"):
             data = np.frombuffer(
@@ -89,8 +93,10 @@ def stl_meshes(path: Path, folder: str) -> dict[str, trimesh.Trimesh]:
                 offset=84,
                 dtype=[("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")],
             )
+            # STL repeats shared corners; merge them by position.
             corners = data["v"].reshape(-1, 3)
             faces = np.arange(len(corners)).reshape(-1, 3)
+            # Keyed by file name for the filament order.
             mesh = trimesh.Trimesh(corners, faces, process=False)
             mesh.merge_vertices()
             found[name.split("/")[1]] = mesh

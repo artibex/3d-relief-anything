@@ -71,6 +71,7 @@ def write_cube(path: Path, side_mm: float = 20.0) -> Path:
         lines += ["facet normal 0 0 0", "outer loop"]
         lines += [f"vertex {x} {y} {z}" for x, y, z in (corners[i] for i in triangle)]
         lines += ["endloop", "endfacet"]
+    # The closing line completes the ASCII STL.
     path.write_text("\n".join([*lines, "endsolid cube"]) + "\n")
     return path
 
@@ -93,6 +94,7 @@ def per_filament_strides(exports: list[dict]) -> dict[str, int]:
         )
         if not repeats:
             raise RuntimeError(f"unexplained filament dependency: {key} {values}")
+        # The one-filament run gives the block length.
         strides[key] = len(one[key])
     return strides
 
@@ -104,6 +106,7 @@ def check_gcode(settings: dict, machine: str) -> None:
     Returns: nothing; raises when a block differs from the preset.
     """
     preset = resolve_preset("machine", machine)
+    # A missing include would swap in generic G-code.
     wrong = [key for key in GCODE_KEYS if settings[key] != preset[key]]
     if wrong:
         raise RuntimeError(f"{machine}: export lost the printer G-code {wrong}")
@@ -135,6 +138,7 @@ def build_template(key: str, work_dir: Path, mesh_file: Path) -> dict:
     # One stride table serves both processes, so they must agree.
     if strides["layers"] != strides["parts"]:
         raise RuntimeError(f"{key}: processes disagree on per-filament keys")
+    # The parts process is stored as differences only.
     layers = profiles["layers"]
     differences = {
         name: value
@@ -178,6 +182,7 @@ def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch:
         work_dir = Path(scratch)
+        # All CLI runs share one scratch folder and input cube.
         mesh_file = write_cube(work_dir / "cube.stl")
         templates = {key: build_template(key, work_dir, mesh_file) for key in PRINTERS}
     # One compact JSON per printer, sorted for readable diffs.
@@ -185,10 +190,12 @@ def main() -> None:
         text = json.dumps(template, indent=0, sort_keys=True)
         (OUTPUT_DIR / f"{key}.json").write_text(text + "\n")
         print(f"{key}: {len(template['layers'])} settings")
+    # The measured purge volumes are needed at runtime.
     for name in FLUSH_FILES:
         shutil.copyfile(FLUSH_DIR / name, OUTPUT_DIR / name)
     # All templates come from the same installation.
     installed = next(iter(templates.values()))
+    # The licence note names the source version.
     notice = notice_text(
         installed["bambu_studio_version"], installed["profile_version"]
     )
