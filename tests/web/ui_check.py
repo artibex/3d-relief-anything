@@ -1,9 +1,10 @@
 """Drive the interface in a real headless browser and check what users rely on.
 
 Usage: ``uv run --with playwright==1.63.0 python tests/web/ui_check.py --out DIR``
-(``--chromium PATH`` uses an installed browser, ``--url`` a running server). Checks the three steps by
-keyboard only, text contrast, type size, overflow, console errors, both
-languages and the fallback without WebGL; writes screenshots into DIR.
+(``--chromium PATH`` uses an installed browser, ``--url`` a running server).
+Checks the three steps by keyboard only, text contrast, type size, overflow,
+console errors, both languages and the fallback without WebGL; writes
+screenshots into DIR.
 """
 from __future__ import annotations
 
