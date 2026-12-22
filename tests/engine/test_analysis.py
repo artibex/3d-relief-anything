@@ -1,7 +1,7 @@
 """Automatic palette, background, mode and two-colour suggestion."""
 import numpy as np
 import pytest
-from conftest import (
+from engine_helpers import (
     BLACK,
     BLUE,
     GOLD,

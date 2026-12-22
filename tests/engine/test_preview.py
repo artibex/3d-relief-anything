@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 # shared drawings and requests
-from conftest import RED, badge, request_for, save
+from engine_helpers import RED, badge, request_for, save
 from PIL import Image, ImageDraw
 
 from relief_anything import engine

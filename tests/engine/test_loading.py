@@ -1,7 +1,7 @@
 """Upload handling: formats, limits and safe SVG rendering."""
 import numpy as np
 import pytest
-from conftest import badge, save
+from engine_helpers import badge, save
 
 # writes the odd formats
 from PIL import Image

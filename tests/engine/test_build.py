@@ -4,7 +4,7 @@ import pytest
 import shapely
 
 # drawing helpers and probes
-from conftest import (
+from engine_helpers import (
     BLUE,
     GOLD,
     RED,
