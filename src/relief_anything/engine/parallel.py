@@ -1,8 +1,9 @@
 """Small shared helpers for running independent steps on several cores.
 
 Usage: ``thread_map(func, items, workers)`` for array work that releases
-the interpreter lock, ``process_map`` for work that does not. Results
-keep the order of the items, so they do not depend on the worker count.
+the interpreter lock, ``worker_map`` (processes) for work that does not.
+Results keep the order of the items, so they do not depend on the number
+of workers.
 """
 import ctypes  # parent death signal
 import multiprocessing  # spawn context
@@ -10,6 +11,7 @@ import os  # thread limits of the libraries
 import signal  # which signal ends an orphan
 import sys  # platform check
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from contextlib import contextmanager  # pool lifetime
 
 import cv2  # its own thread pool must be capped
 
@@ -65,22 +67,26 @@ def _start_worker(threads: int) -> None:
         libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
 
 
-def process_map(func, items, workers: int) -> list:
-    """Apply a function to every item, in processes when allowed.
+@contextmanager
+def worker_map(jobs: int, workers: int):
+    """Offer a map function that runs independent jobs on several cores.
+
+    One pool serves all calls inside the block, so the start-up cost is
+    paid once.
 
     Args:
-        func: Picklable module level function of one item.
-        items: Iterable of picklable items.
+        jobs: Number of jobs that can run side by side.
         workers: Cores that may be used.
 
-    Returns:
-        Results in item order. The processes are not daemonic and die
+    Yields:
+        ``run(func, items) -> list`` in item order; ``func`` must be a
+        module level function. The processes are not daemonic and die
         with their parent.
     """
-    items = list(items)  # length is needed
-    count = min(max(1, workers), len(items))  # one process per item
+    count = min(max(1, workers), jobs)  # one process per job at most
     if count <= 1:  # no start-up cost
-        return [func(item) for item in items]
+        yield lambda func, items: [func(item) for item in items]
+        return
     share = max(1, workers // count)  # cores inside each process
     saved = {name: os.environ.get(name) for name in THREAD_VARIABLES}
     os.environ.update(dict.fromkeys(THREAD_VARIABLES, str(share)))
@@ -89,7 +95,8 @@ def process_map(func, items, workers: int) -> list:
         with ProcessPoolExecutor(
                 max_workers=count, mp_context=context,
                 initializer=_start_worker, initargs=(share,)) as pool:
-            return list(pool.map(func, items))  # order preserved
+            # map keeps the order of the items
+            yield lambda func, items: list(pool.map(func, items))
     finally:  # leave the caller's environment as it was
         for name, value in saved.items():
             if value is None:  # it was not set before

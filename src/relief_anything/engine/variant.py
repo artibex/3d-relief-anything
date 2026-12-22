@@ -11,8 +11,8 @@ from relief_anything.contracts import ReliefRequest, VariantModel
 from relief_anything.engine.levels import height_plan
 from relief_anything.engine.model import GeometryTask, build_plate
 
-# one process per plate
-from relief_anything.engine.parallel import limit_threads, process_map
+# pool and thread caps
+from relief_anything.engine.parallel import limit_threads, worker_map
 from relief_anything.engine.plate import PlateTask, classify_plate
 from relief_anything.engine.preview import prepare_job
 
@@ -73,17 +73,18 @@ def build_variant(path, request: ReliefRequest, variant: str,
     progress(0.1, "classify")
     sizes = request.long_sides_mm  # one plate per size
     share = max(1, workers // len(sizes))  # cores inside one plate
-    plates = process_map(classify_plate, [
-        PlateTask(job.study, job.shades, request, job.scheme, size,
-                  workers=share) for size in sizes], workers)
-    used = present_classes(plates)  # colours that are really printed
     layer = request.parts_layer_mm if variant == "parts" else request.layer_mm
-    engraved = any(maps.engraved.any() for maps in plates)  # recess level
-    plan = height_plan(job.scheme, used, engraved, request, layer)
-    progress(0.45, "model")  # geometry is the long part
-    models = process_map(build_plate, [
-        GeometryTask(maps, plan, variant, request.texture, share)
-        for maps in plates], workers)
+    with worker_map(len(sizes), workers) as run:  # one process per plate
+        plates = run(classify_plate, [
+            PlateTask(job.study, job.shades, request, job.scheme, size,
+                      workers=share) for size in sizes])
+        used = present_classes(plates)  # colours that are really printed
+        engraved = any(maps.engraved.any() for maps in plates)  # recess
+        plan = height_plan(job.scheme, used, engraved, request, layer)
+        progress(0.45, "model")  # geometry is the long part
+        models = run(build_plate, [
+            GeometryTask(maps, plan, variant, request.texture, share)
+            for maps in plates])
     progress(1.0, "done")
     dropped = len(used) < len(set(job.scheme.class_of_colour[
         :len(request.palette)].tolist()))  # fewer colours than asked
