@@ -31,6 +31,7 @@ class PrinterSpec:
     plate_mm: tuple[float, float]  # full plate, decides Bambu's plate grid
     origin_mm: tuple[float, float]  # corner of the usable bed on the plate
     exclude_mm: tuple[float, float]  # blocked front-left rectangle
+    tool_changer: bool  # one nozzle per filament, such as the Prusa XL
 
     @property
     def is_bambu(self) -> bool:
@@ -73,6 +74,7 @@ def _spec_from_entry(entry: dict, sources: dict) -> PrinterSpec:
         plate_mm=_pair(entry.get("plate_mm", bed_mm)),
         origin_mm=_pair(entry.get("origin_mm", (0, 0))),
         exclude_mm=_pair(entry.get("exclude_mm", (0, 0))),
+        tool_changer=entry.get("tool_changer", False),
     )
 
 

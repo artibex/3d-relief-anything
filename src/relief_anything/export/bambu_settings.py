@@ -17,6 +17,7 @@ BED_TYPE = "Textured PEI Plate"  # the standard plate of all Bambu printers
 # enable_support with manual tree support creates no support but silences
 # the slicer's false "floating regions" warning on relief details.
 SUPPORT_SETTINGS = {"enable_support": "1", "support_type": "tree(manual)"}
+STANDARD_NOZZLE = "Standard#1"  # one standard nozzle per dual-nozzle extruder
 
 
 @dataclass(frozen=True)
@@ -105,4 +106,9 @@ def project_settings(template_key: str, choice: SettingsChoice) -> dict:
     settings["curr_bed_type"] = BED_TYPE
     settings["wipe_tower_x"] = [format_mm(x) for x, _ in choice.towers]
     settings["wipe_tower_y"] = [format_mm(y) for _, y in choice.towers]
+    # Dual nozzle printers cannot be sliced without knowing the fitted nozzles,
+    # which Studio otherwise reads from a connected printer.
+    nozzle_count = len(settings["nozzle_diameter"])
+    if nozzle_count > 1:
+        settings["extruder_nozzle_stats"] = [STANDARD_NOZZLE] * nozzle_count
     return settings

@@ -16,6 +16,7 @@ TRANSLITERATION = str.maketrans(
     {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"}
 )
 UNSAFE_RUN = re.compile(r"[^A-Za-z0-9._-]+")  # anything a file name avoids
+DOT_RUN = re.compile(r"\.{2,}")  # ".." would look like a path step
 # Characters that XML 1.0 forbids even in escaped form.
 ILLEGAL_XML = re.compile(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
@@ -30,7 +31,7 @@ def safe_name(text: str, fallback: str = "relief") -> str:
     decomposed = unicodedata.normalize("NFKD", composed)
     ascii_text = decomposed.encode("ascii", "ignore").decode("ascii")
     # Separators collapse to one underscore; dots at the ends hide files.
-    cleaned = UNSAFE_RUN.sub("_", ascii_text).strip("._-")
+    cleaned = DOT_RUN.sub(".", UNSAFE_RUN.sub("_", ascii_text)).strip("._-")
     return cleaned[:MAX_NAME_LENGTH].rstrip("._-") or fallback
 
 
