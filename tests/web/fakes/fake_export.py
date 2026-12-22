@@ -76,6 +76,13 @@ def write_variant(model, printer, stem: str, out_dir: Path) -> list[OutputFile]:
     Returns:
         The two written files.
     """
+    # Like the real export: the parts version needs room and may not fit.
+    too_big = any(
+        not check_fit(printer, plate.size_mm[:2], model.variant, len(model.filaments))
+        for plate in model.plates
+    )
+    if too_big and model.variant == "parts":
+        raise ReliefError("plate_too_small", "largest size: 180 x 180 mm")
     kind = "bambu_3mf" if printer.has_full_project else "generic_3mf"
     project = out_dir / f"{stem}_{model.variant}_{printer.printer_id}.3mf"
     lines = [f"{model.variant} {printer.printer_id} {printer.bed_mm}"]

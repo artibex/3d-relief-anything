@@ -28,6 +28,7 @@ from relief_anything.web.settings import Settings  # RELIEF_* variables
 
 ANALYSIS_SHARE = 0.02  # part of the progress bar before the first variant
 MODEL_SHARE = 0.9  # part of one variant spent in build_variant
+WORKER_MEMORY_SHARE = 0.85  # of the build limit, the rest is for this process
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,11 @@ def load_backend(module_name: str) -> ModuleType:
 
 
 def plan_parallel(
-    variant_count: int, workers: int, memory_mb: int | None, variant_memory_mb: int
+    variant_count: int,
+    workers: int,
+    memory_mb: int | None,
+    variant_memory_mb: int,
+    size_count: int = 1,
 ) -> tuple[int, list[int]]:
     """Decide how many variants run at once and how many cores each gets.
 
@@ -81,19 +86,24 @@ def plan_parallel(
         workers: Cores available for this build.
         memory_mb: Memory available for this build, None when unknown.
         variant_memory_mb: Estimated memory of one variant process.
+        size_count: Plate sizes per variant; the engine computes them in processes.
 
     Returns:
         Number of parallel processes and the core share of every variant.
     """
     processes = max(1, min(variant_count, workers))
+    slots = None if memory_mb is None else max(1, memory_mb // variant_memory_mb)
     # Too little memory means fewer processes, each with more cores.
-    if memory_mb is not None:
-        processes = min(processes, max(1, memory_mb // variant_memory_mb))
+    if slots is not None:
+        processes = min(processes, slots)
     base, spare = divmod(max(workers, 1), processes)
     # Spare cores are only safe to hand out when all variants run together.
     if variant_count > processes:
         spare = 0
     shares = [max(1, base + (index < spare)) for index in range(variant_count)]
+    # Every plate computed at the same time needs memory of its own.
+    if slots is not None and size_count > 1:
+        shares = [min(share, max(1, slots // processes)) for share in shares]
     return processes, shares
 
 
@@ -136,9 +146,15 @@ def build_one(report: ProgressCallback, job: VariantJob) -> BuildResult:
     )
     if not fits:
         result.warnings.append("too_large_for_printer")
-    result.files = list(
-        export.write_variant(model, job.printer, job.stem, job.out_dir)
-    )
+    try:
+        result.files = list(
+            export.write_variant(model, job.printer, job.stem, job.out_dir)
+        )
+    except ReliefError as error:
+        # Other variants may still fit, for example without the prime tower.
+        if error.code != "plate_too_small":
+            raise
+        return BuildResult(warnings=[f"plate_too_small_{job.variant}"])
     if job.after_variant:
         job.after_variant(model, job.out_dir)
     report(1.0, f"{job.variant}:done")
@@ -192,6 +208,35 @@ def _run_jobs(
     )
 
 
+def _run_with_fallback(
+    jobs: list[VariantJob], processes: int, memory_mb: int, progress: ProgressCallback
+) -> list[BuildResult]:
+    """Run the jobs; repeat them one core at a time when memory runs out.
+
+    Args:
+        jobs: One job per variant.
+        processes: Planned number of parallel processes.
+        memory_mb: Memory bound of the whole build.
+        progress: Callback for the whole build.
+
+    Returns:
+        Results in the order of the jobs.
+
+    Raises:
+        ReliefError: Also when the careful second run fails.
+    """
+    # The reserve lets this run stop before the server stops the whole job.
+    variants_mb = int(memory_mb * WORKER_MEMORY_SHARE)
+    try:
+        return _run_jobs(jobs, processes, variants_mb, progress)
+    except ReliefError as error:
+        careful = processes == 1 and all(job.workers == 1 for job in jobs)
+        if error.code != "memory_limit" or careful:
+            raise
+    careful_jobs = [replace(job, workers=1) for job in jobs]
+    return _run_jobs(careful_jobs, 1, variants_mb, progress)
+
+
 def run_build(
     image_path: Path,
     request: ReliefRequest,
@@ -241,7 +286,11 @@ def run_build(
     memory_mb = settings.build_memory_mb
     usable_mb = memory_mb if free_mb is None else min(memory_mb, free_mb)
     processes, shares = plan_parallel(
-        len(request.variants), workers, usable_mb, settings.variant_memory_mb
+        len(request.variants),
+        workers,
+        usable_mb,
+        settings.variant_memory_mb,
+        len(request.long_sides_mm),
     )
     jobs = [
         VariantJob(
@@ -258,9 +307,11 @@ def run_build(
         for variant, share in zip(request.variants, shares, strict=True)
     ]
     result = BuildResult(warnings=warnings)
-    for part in _run_jobs(jobs, processes, memory_mb, progress):
+    for part in _run_with_fallback(jobs, processes, memory_mb, progress):
         result.files.extend(part.files)
         result.warnings.extend(part.warnings)
+    if not result.files:
+        raise ReliefError("plate_too_small", "no variant fits this printer")
     # Every variant may report the same note about the image.
     result.warnings = list(dict.fromkeys(result.warnings))
     progress(1.0, "done")

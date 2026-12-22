@@ -74,16 +74,41 @@ def test_result_is_identical_for_every_number_of_workers(
 
 
 def test_too_large_plate_is_reported(logo_path, tmp_path):
-    """A plate larger than the bed stays usable but carries a warning."""
-    result, _ = run(
-        logo_path,
-        tmp_path / "out",
-        1,
-        printer_id="bambu_a1_mini",
-        long_sides_mm=(200.0,),
-    )
+    """A variant that does not fit is left out, the others stay."""
+    options = {"printer_id": "bambu_a1_mini", "long_sides_mm": (200.0,)}
+    result, _ = run(logo_path, tmp_path / "out", 1, **options)
     assert "too_large_for_printer" in result.warnings
-    assert result.files
+    assert "plate_too_small_parts" in result.warnings
+    assert [f.variant for f in result.files] == ["two", "two", "swap", "swap"]
+    with pytest.raises(ReliefError) as caught:
+        run(logo_path, tmp_path / "none", 1, variants=("parts",), **options)
+    assert caught.value.code == "plate_too_small"
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_too_little_memory_repeats_one_core_at_a_time(
+    logo_path, tmp_path, monkeypatch, workers
+):
+    """A memory failure of the parallel run leads to a careful second run."""
+    monkeypatch.setattr(resources, "available_cores", lambda root=None: 6)
+    calls: list[tuple[int, list[int]]] = []
+    real_run = build._run_jobs
+
+    def first_run_fails(jobs, processes_count, memory_mb, progress):
+        calls.append((processes_count, [job.workers for job in jobs]))
+        if len(calls) == 1:
+            raise ReliefError("memory_limit")
+        return real_run(jobs, processes_count, memory_mb, progress)
+
+    monkeypatch.setattr(build, "_run_jobs", first_run_fails)
+    if workers == 1:
+        # Already careful: there is nothing left to try.
+        with pytest.raises(ReliefError):
+            run(logo_path, tmp_path / "out", workers)
+        assert len(calls) == 1
+        return
+    result, _ = run(logo_path, tmp_path / "out", workers)
+    assert calls[1] == (1, [1, 1, 1]) and len(result.files) == 6
 
 
 def test_missing_engine_is_a_known_error(logo_path, tmp_path):
@@ -144,6 +169,12 @@ def test_cores_are_split_without_oversubscription(
     processes_count, shares = build.plan_parallel(variants, workers, memory_mb, 1024)
     assert (processes_count, shares) == expected
     assert sum(shares[:processes_count]) <= workers
+
+
+def test_several_sizes_lower_the_cores_of_a_variant():
+    """Plates are computed in processes, so memory also bounds them."""
+    assert build.plan_parallel(3, 12, 3072, 1024, size_count=3) == (3, [1, 1, 1])
+    assert build.plan_parallel(1, 12, 3072, 1024, size_count=3) == (1, [3])
 
 
 def test_cgroup_limits_cores_and_memory(tmp_path):

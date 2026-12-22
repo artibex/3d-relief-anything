@@ -83,7 +83,11 @@ class Storage:
         """
         self.root = root.resolve()
         for area in AREAS:
-            (self.root / area).mkdir(parents=True, exist_ok=True)
+            folder = self.root / area
+            folder.mkdir(parents=True, exist_ok=True)
+            # A volume of another user would only fail at the first upload.
+            if not os.access(folder, os.W_OK):
+                raise PermissionError(f"data folder is not writable: {folder}")
 
     def create(self, area: str) -> tuple[str, Path]:
         """Make a new folder with a random id.
