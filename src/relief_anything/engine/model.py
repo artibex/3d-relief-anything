@@ -131,7 +131,7 @@ def plate_solids(task: GeometryTask) -> list:
 
 
 def finish_arrays(arrays: tuple) -> tuple:
-    """Clean one mesh; module level so a process pool can call it.
+    """Clean one mesh of a plate.
 
     Args:
         arrays: (vertices, faces, flat heights).
