@@ -142,6 +142,7 @@ class VariantModel:
     variant: VariantId
     filaments: tuple[Filament, ...]
     plates: tuple[PlateModel, ...]
+    # Layer heights the filament changes are aligned to.
     first_layer_mm: float
     layer_mm: float
     colour_changes: tuple[ColourChange, ...] = ()  # empty for "parts"
