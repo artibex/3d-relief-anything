@@ -53,7 +53,7 @@ class PaletteColour:
     filament_hex: str  # "#RRGGBB" shown in the slicer
     area_share: float  # share of the printed area, 0 to 1
     two_colour_group: TwoColourGroup  # side in the "two" variant
-    # Further image colours the user merged into this entry; they classify like source_rgb.
+    # Image colours the user merged into this entry; they classify like source_rgb.
     merged_rgbs: tuple[tuple[int, int, int], ...] = ()
 
 
