@@ -59,6 +59,11 @@ PHOTO_MIN_FEATURE_MM = 0.8  # photos get wider minimum lines
 LIGHT_MIN_FEATURE_MM = 0.8  # raised light lines on a dark base
 SPUR_LENGTH_MM = 0.5  # shorter centre line stubs at corners are ignored
 
+# --- glints on shaded gold ---------------------------------------------------
+HIGHLIGHT_MAX_SHARE = 0.0004  # glint size, share of the motif area
+HIGHLIGHT_RING_MM = 0.4  # ring that is examined around a speck
+HIGHLIGHT_GOLD_SHARE = 0.5  # that much gold around it: a glint
+
 # --- engraving of fine dark strokes inside the top colour -----------------
 ENGRAVE_CONTRAST_L = 30.0  # top colour must be this much lighter
 ENGRAVE_MIN_STROKES = 12  # fewer strokes are deliberate details

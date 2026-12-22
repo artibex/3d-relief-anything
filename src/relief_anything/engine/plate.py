@@ -25,6 +25,7 @@ from relief_anything.engine.engrave import (
     find_strokes,
     widen_strokes,
 )
+from relief_anything.engine.highlights import absorb_highlights
 from relief_anything.engine.levels import Scheme
 from relief_anything.engine.outline import (
     build_outline,
@@ -189,6 +190,33 @@ def engraving_strokes(task: PlateTask, work: Working, classes: np.ndarray,
     return find_strokes(maps, max(x1 - x0, y1 - y0))
 
 
+def without_glints(task: PlateTask, work: Working, classes: np.ndarray,
+                   source: np.ndarray) -> np.ndarray:
+    """Give the glints of metallic surfaces back to the metal.
+
+    Args:
+        task: Plate task.
+        work: Working image.
+        classes: Class map.
+        source: Palette index map.
+
+    Returns:
+        Class map.
+    """
+    if task.study.mode == "photo":  # photos keep their highlights
+        return classes
+    table = task.scheme.class_of_colour[:task.shades.count]  # variant
+    colours, shaded = [], []  # per class
+    for value in range(int(table.max()) + 1):
+        members = np.flatnonzero(table == value)  # palette colours
+        member = int(members[-1] if value else members[0])  # visible one
+        colours.append(task.shades.mains[member])
+        if is_shaded(work.lab[..., 0], (source == member) & work.inside):
+            shaded.append(value)  # metallic or modelled surface
+    return absorb_highlights(classes, colours, shaded, work.px_mm,
+                             int(work.inside.sum()))
+
+
 def widened_classes(task: PlateTask, work: Working, motif: np.ndarray,
                     source: np.ndarray, certain: np.ndarray) -> tuple:
     """Clean and widen the classes of the motif.
@@ -211,6 +239,7 @@ def widened_classes(task: PlateTask, work: Working, motif: np.ndarray,
             else settings.MIN_AREA_MM2)  # speck limit
     min_px = area / work.px_mm ** 2  # in pixels
     classes = merge_small_components(classes, min_px, known)
+    classes = without_glints(task, work, classes, source)  # gold shine
     top = int(classes[motif].max())  # highest class that exists
     members = np.flatnonzero(table[:task.shades.count] == top)
     top_colour = int(members.max())  # the visible colour of that class
