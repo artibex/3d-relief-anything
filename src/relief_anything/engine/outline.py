@@ -10,6 +10,7 @@ import numpy as np  # masks
 from scipy import ndimage as ndi  # distance transform, hole filling
 
 from relief_anything.engine import settings  # sizes
+from relief_anything.engine.raster import distance_inside
 
 MAX_BRIDGE_ROUNDS = 400  # far more than any lettering needs
 
@@ -85,7 +86,7 @@ def backing_shape(motif: np.ndarray, shape: str,
         Bool mask.
     """
     if shape == "motif":  # follow the silhouette at a distance
-        return ndi.distance_transform_edt(~motif) <= offset_px
+        return distance_inside(~motif) <= offset_px
     rows, cols = np.mgrid[:motif.shape[0], :motif.shape[1]] + 0.5
     if shape == "circle":  # around the smallest enclosing circle
         x, y, radius = enclosing_circle(motif)
@@ -130,7 +131,7 @@ def solid_cores(mask: np.ndarray, neck_px: float) -> tuple:
     Returns:
         (label map of the cores, number of cores).
     """
-    deep = ndi.distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1]
+    deep = distance_inside(np.pad(mask, 1))[1:-1, 1:-1]
     core = deep > neck_px / 2  # thin necks disappear
     count, parts = cv2.connectedComponents(mask.astype(np.uint8),
                                            connectivity=4)
@@ -207,6 +208,6 @@ def build_outline(motif: np.ndarray, shape: str, margin_px: float,
         plate, settings.NECK_MM / px_mm, settings.BRIDGE_MM / px_mm)
     rim = np.zeros(plate.shape, bool)  # no frame by default
     if frame_px > 0:  # band along the outer edge
-        depth = ndi.distance_transform_edt(np.pad(plate, 1))[1:-1, 1:-1]
+        depth = distance_inside(np.pad(plate, 1))[1:-1, 1:-1]
         rim = plate & (depth <= frame_px)
     return Outline(plate, rim, bridged)

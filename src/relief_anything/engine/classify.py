@@ -13,6 +13,7 @@ from scipy import ndimage as ndi  # nearest certain pixel
 
 from relief_anything.engine import settings  # thresholds
 from relief_anything.engine.colour import nearest_centre
+from relief_anything.engine.raster import present_labels
 
 UNKNOWN = 255  # label of pixels that are not yet classified
 MERGE_ROUNDS = 3  # merged parts may create new small parts
@@ -119,7 +120,7 @@ def smooth_labels(labels: np.ndarray, sigma_px: float) -> np.ndarray:
     """
     best = np.zeros(labels.shape, np.float32)  # strongest so far
     out = labels.copy()  # default keeps the old class
-    for value in np.unique(labels):  # one probability field per class
+    for value in present_labels(labels):  # one probability field each
         field = cv2.GaussianBlur((labels == value).astype(np.float32),
                                  (0, 0), sigma_px)
         wins = field > best  # ties keep the lower class
@@ -160,7 +161,7 @@ def merge_small_components(labels: np.ndarray, min_px: float,
     out = labels.copy()  # result map
     for _ in range(MERGE_ROUNDS):
         changed = False  # did this pass relabel anything?
-        for value in np.unique(out):  # every class on its own
+        for value in present_labels(out):  # every class on its own
             parts, count, small = small_parts(out == value, min_px)
             if certain is not None and small.size:  # protect real parts
                 hits = np.bincount(parts[certain == value], minlength=count)

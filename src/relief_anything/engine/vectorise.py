@@ -15,7 +15,6 @@ from relief_anything.engine.parallel import thread_map
 
 CONTOUR_LEVEL = 0.5  # iso level of the blurred 0/1 mask
 SNAP_GRID_MM = 5e-4  # polygon vertices snap to half a micrometre
-NOISE_AREA_MM2 = 1e-5  # smaller difference remnants are float noise
 
 
 def smooth_field(mask: np.ndarray) -> np.ndarray:
@@ -148,26 +147,71 @@ def clean_nested_masks(masks: list) -> list:
     return cleaned
 
 
-def simplify_nested(masks: list) -> list:
+def noded_bands(masks: list) -> list:
+    """Split nested masks into disjoint, exactly noded level regions.
+
+    Args:
+        masks: Nested masks M0..Mn.
+
+    Returns:
+        Regions R0..Rn of one valid coverage (shared borders have the
+        same vertices on both sides).
+    """
+    borders = [mask.boundary for mask in masks if not mask.is_empty]
+    faces = shapely.get_parts(shapely.polygonize(
+        [shapely.union_all(borders)]))  # union nodes all crossings
+    points = shapely.point_on_surface(faces)  # one probe per face
+    xy = shapely.get_coordinates(points)  # for the containment test
+    level = np.full(len(faces), -1)  # -1: a hole of the plate
+    for number, mask in enumerate(masks):  # highest containing mask wins
+        shapely.prepare(mask)  # many probes per mask
+        level[shapely.contains_xy(mask, xy[:, 0], xy[:, 1])] = number
+    return [dissolve(faces[level == number]) for number in range(len(masks))]
+
+
+def dissolve(pieces) -> object:
+    """Union of polygons that share exactly noded borders.
+
+    Args:
+        pieces: Polygons of a valid coverage.
+
+    Returns:
+        Geometry, empty when there is no piece.
+    """
+    return shapely.coverage_union_all(pieces) if len(pieces) else Polygon()
+
+
+def simplify_bands(masks: list) -> list:
     """Simplify all borders without breaking shared edges.
 
     Args:
         masks: Nested masks M0..Mn.
 
     Returns:
-        Simplified nested masks.
+        Disjoint level regions R0..Rn that share their borders exactly.
     """
-    regions = [masks[k] if k == len(masks) - 1
-               else masks[k].difference(masks[k + 1])
-               for k in range(len(masks))]  # disjoint bands
+    regions = noded_bands(masks)  # disjoint and noded
     present = [index for index, r in enumerate(regions) if not r.is_empty]
     simple = shapely.coverage_simplify(
         [regions[index] for index in present], settings.SIMPLIFY_MM)
     for index, region in zip(present, simple, strict=True):
         regions[index] = region  # same order as before
+    return regions
+
+
+def nest_regions(regions: list) -> list:
+    """Rebuild the nested masks from the disjoint regions.
+
+    Args:
+        regions: R0..Rn of a valid coverage.
+
+    Returns:
+        Masks M_k = union of R_j for j >= k.
+    """
     nested = list(regions)  # union from the top downwards
-    for level in range(len(masks) - 2, -1, -1):
-        nested[level] = shapely.union_all([nested[level + 1], regions[level]])
+    for level in range(len(regions) - 2, -1, -1):
+        nested[level] = dissolve(  # shared borders disappear
+            polygons_of(nested[level + 1]) + polygons_of(regions[level]))
     return nested
 
 
@@ -183,30 +227,18 @@ def level_masks(levels: np.ndarray, outline: np.ndarray, px_mm: float,
         workers: Cores that may be used.
 
     Returns:
-        (geometries M0..M(count-1) shifted so that M0 starts at (0, 0),
-        that origin in image millimetres).
+        (nested masks M0..M(count-1), disjoint regions R0..R(count-1),
+        origin in image millimetres). Both start at (0, 0).
     """
     bools = [outline] + [(levels >= level) & outline
                          for level in range(1, count)]  # nested pixels
     raw = thread_map(lambda mask: mask_to_geometry(mask, px_mm), bools,
                      workers)  # contours per level
-    masks = simplify_nested(clean_nested_masks(raw))  # printable borders
-    origin = np.array(masks[0].bounds[:2])  # lower left corner
-    shifted = [shapely.transform(mask, lambda xy: xy - origin)
-               for mask in masks]  # model starts at zero
-    snapped = [shapely.set_precision(mask, SNAP_GRID_MM) for mask in shifted]
-    return snapped, origin
-
-
-def drop_noise(region):
-    """Remove float noise remnants of a boolean difference.
-
-    Args:
-        region: Geometry.
-
-    Returns:
-        Geometry without microscopic parts.
-    """
-    parts = [part for part in polygons_of(region)
-             if part.area >= NOISE_AREA_MM2]  # real parts only
-    return shapely.union_all(parts) if parts else Polygon()
+    regions = simplify_bands(clean_nested_masks(raw))  # printable
+    origin = np.array(shapely.total_bounds(regions)[:2])  # lower left
+    regions = [shapely.transform(region, lambda xy: xy - origin)
+               for region in regions]  # model starts at zero
+    nested = nest_regions(regions)  # before snapping: still noded
+    snapped = [[shapely.set_precision(item, SNAP_GRID_MM) for item in group]
+               for group in (nested, regions)]  # no tiny edges
+    return snapped[0], snapped[1], origin

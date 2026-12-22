@@ -12,6 +12,9 @@ from skimage.morphology import skeletonize  # centre lines
 
 from relief_anything.engine.classify import UNKNOWN
 from relief_anything.engine.parallel import thread_map
+from relief_anything.engine.raster import distance_inside, present_labels
+
+THICK_FACTOR = 2.0  # pixels deeper than this many widths are never thin
 
 
 def thin_centre_lines(mask: np.ndarray, min_px: float,
@@ -26,8 +29,9 @@ def thin_centre_lines(mask: np.ndarray, min_px: float,
     Returns:
         Bool mask of centre line pixels to be widened.
     """
-    radius = ndi.distance_transform_edt(mask)  # half width per pixel
-    skeleton = skeletonize(mask)  # 1 px wide medial axis
+    radius = distance_inside(mask)  # half width per pixel
+    # deep interiors are cut out: thinning them costs one pass per pixel
+    skeleton = skeletonize(mask & (radius <= THICK_FACTOR * min_px + 2))
     thin = skeleton & (2.0 * radius - 1.0 < min_px)  # thin parts only
     thick = skeleton & ~thin  # centre line of the thick parts
     parts, count = ndi.label(thin, structure=np.ones((3, 3)))
@@ -68,7 +72,7 @@ def widen_mask(mask: np.ndarray, min_px: float, spur_px: int) -> np.ndarray:
     centre = thin_centre_lines(mask, min_px, spur_px)  # thin parts
     if not centre.any():  # already printable
         return mask
-    reach = ndi.distance_transform_edt(~centre)  # distance to the lines
+    reach = distance_inside(~centre)  # distance to the lines
     return mask | (reach <= painted_radius_px(min_px))
 
 
@@ -103,8 +107,7 @@ def paint_weighted(labels: np.ndarray, cores: np.ndarray, widths_px: dict,
     wider = [value for value in np.unique(cores[has_core])
              if radius_of[value] > smallest]  # may beat a nearer owner
     rivals = thread_map(
-        lambda value: radius_of[value]
-        - ndi.distance_transform_edt(cores != value).astype(np.float32),
+        lambda value: radius_of[value] - distance_inside(cores != value),
         wider, workers)  # one margin field per wide class
     for value, rival in zip(wider, rivals, strict=True):
         wins = (rival >= 0) & (rival > margin)  # bigger margin wins
@@ -126,7 +129,7 @@ def widen_thin_features(labels: np.ndarray, widths_px: dict, spur_px: int,
     Returns:
         New label map.
     """
-    values = [int(value) for value in np.unique(labels)]  # present
+    values = present_labels(labels)  # classes of this plate
     lines = thread_map(
         lambda value: thin_centre_lines(
             labels == value, widths_px[value], spur_px),

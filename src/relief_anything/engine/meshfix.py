@@ -71,8 +71,12 @@ def pick_operations(faces: np.ndarray, bad: np.ndarray, slot: np.ndarray,
     Returns:
         List of (sliver, neighbour, a, c, b, d).
     """
-    keys = directed_keys(faces, count)  # edge -> face lookup
-    owners = np.tile(np.arange(len(faces)), 3)  # face of each edge
+    involved = np.zeros(count, bool)  # corners of any sliver
+    involved[faces[bad].ravel()] = True
+    corner = involved[faces]  # OR of columns beats any(axis=1)
+    local = np.flatnonzero(corner[:, 0] | corner[:, 1] | corner[:, 2])
+    keys = directed_keys(faces[local], count)  # edge -> face lookup
+    owners = np.tile(local, 3)  # face of each edge
     order = np.argsort(keys)  # sort once, search many times
     keys, owners = keys[order], owners[order]
     first = faces[bad, slot]  # a
@@ -127,37 +131,44 @@ def clean_slivers(vertices: np.ndarray, faces: np.ndarray) -> tuple:
     Returns:
         (faces, number of remaining slivers).
     """
+    bad, slot = sliver_info(vertices, faces)  # one full scan
     for _ in range(MAX_PASSES):
-        bad, slot = sliver_info(vertices, faces)  # current slivers
         if not len(bad):  # done
             return faces, 0
         chosen = pick_operations(faces, bad, slot, len(vertices))
         if not chosen:  # no safe operation left
-            return faces, len(bad)
+            break
         ops = np.array(chosen, dtype=np.int64)  # s, n, a, c, b, d
         keep = np.ones(len(faces), bool)  # old faces to remove
         keep[ops[:, 0]] = False
         keep[ops[:, 1]] = False
-        faces = np.concatenate([faces[keep], ops[:, [3, 4, 5]],
+        added = np.concatenate([ops[:, [3, 4, 5]],
                                 ops[:, [4, 2, 5]]])  # (c,b,d), (b,a,d)
-    return faces, len(sliver_info(vertices, faces)[0])
+        open_mask = keep[bad]  # slivers not handled in this round
+        survivors = (np.cumsum(keep) - 1)[bad[open_mask]]  # new ids
+        kept = int(keep.sum())  # new faces are appended after these
+        faces = np.concatenate([faces[keep], added])
+        fresh, fresh_slot = sliver_info(vertices, added)  # only new ones
+        bad = np.concatenate([survivors, fresh + kept])
+        slot = np.concatenate([slot[open_mask], fresh_slot])
+    return faces, len(bad)
 
 
-def edge_defects(faces: np.ndarray, count: int) -> int:
-    """Count directed edges without partner or used more than once.
+def is_closed(faces: np.ndarray, count: int) -> bool:
+    """True if every directed edge has exactly one opposite partner.
 
     Args:
         faces: (M, 3).
         count: Vertex count.
 
     Returns:
-        0 for a clean closed surface.
+        bool.
     """
-    forward = directed_keys(faces, count)  # as they are
-    backward = directed_keys(faces[:, ::-1], count)  # reversed
-    unique, repeats = np.unique(forward, return_counts=True)
-    unmatched = len(np.setdiff1d(unique, backward, assume_unique=False))
-    return unmatched + int((repeats > 1).sum())
+    forward = np.sort(directed_keys(faces, count))  # as they are
+    if (forward[1:] == forward[:-1]).any():  # edge used twice
+        return False
+    backward = np.sort(directed_keys(faces[:, ::-1], count))  # reversed
+    return bool(np.array_equal(forward, backward))
 
 
 def compact(vertices: np.ndarray, faces: np.ndarray) -> tuple:
@@ -170,8 +181,10 @@ def compact(vertices: np.ndarray, faces: np.ndarray) -> tuple:
     Returns:
         (vertices, faces).
     """
-    used, inverse = np.unique(faces, return_inverse=True)  # kept ids
-    return vertices[used], inverse.reshape(faces.shape)
+    used = np.zeros(len(vertices), bool)  # which ids survive
+    used[faces.ravel()] = True
+    renumber = np.cumsum(used) - 1  # old id -> new id
+    return vertices[used], renumber[faces]
 
 
 def drop_collapsed(faces: np.ndarray) -> np.ndarray:
@@ -211,7 +224,7 @@ def weld(vertices: np.ndarray, faces: np.ndarray) -> tuple:
         first = np.full(clusters, count, np.int64)  # representative
         np.minimum.at(first, label, np.arange(count))
         welded = drop_collapsed(first[label][faces])
-        if edge_defects(welded, count) == 0:  # still closed
+        if is_closed(welded, count):  # no new defect
             return compact(vertices, welded)
     return vertices, faces
 
@@ -299,13 +312,11 @@ def separate_touching_copies(vertices: np.ndarray,
         Vertices without duplicate positions, so readers that merge by
         position still see a closed surface.
     """
-    _, inverse, counts = np.unique(
-        vertices, axis=0, return_inverse=True, return_counts=True)
-    if not (counts > 1).any():  # nothing touches
+    order = np.lexsort(vertices.T)  # equal positions become neighbours
+    same = (vertices[order[1:]] == vertices[order[:-1]]).all(axis=1)
+    if not same.any():  # nothing touches
         return vertices
-    order = np.argsort(inverse.ravel(), kind="stable")  # grouped ids
-    groups = np.split(order, np.cumsum(counts)[:-1])  # per position
-    copies = np.array([vertex for group in groups for vertex in group[1:]])
+    copies = order[1:][same]  # every copy but the first of its position
     table = incident_faces(faces, copies)  # fan of every copy
     moved = vertices.copy()  # keep the caller's array
     for vertex in copies.tolist():

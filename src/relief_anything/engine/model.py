@@ -7,7 +7,6 @@ neighbours.
 from dataclasses import dataclass  # task container
 
 import numpy as np  # level maps
-import shapely  # empty geometry
 from manifold3d import Manifold  # solids
 
 from relief_anything.contracts import MeshPart, PlateModel, ReliefError
@@ -21,7 +20,7 @@ from relief_anything.engine.texture import (
     shading_height_map,
     texture_grid,
 )
-from relief_anything.engine.vectorise import drop_noise, level_masks
+from relief_anything.engine.vectorise import level_masks
 
 LAYER_PART_NAME = "relief"  # the single body of a layer variant
 
@@ -76,12 +75,13 @@ def skin_grid(task: GeometryTask, levels: np.ndarray,
                         origin)
 
 
-def part_solids(masks: list, plan: HeightPlan,
+def part_solids(masks: list, regions: list, plan: HeightPlan,
                 skin: Manifold | None) -> list:
     """One solid per filament: base plate plus one column per colour.
 
     Args:
         masks: Nested masks.
+        regions: Disjoint level regions.
         plan: Height plan.
         skin: Texture solid of the top colour, or None.
 
@@ -92,9 +92,7 @@ def part_solids(masks: list, plan: HeightPlan,
     columns: dict = {plan.filament_of_level[0]: [
         slab(masks[0], 0.0, base_top)]}  # the whole base plate
     for level in range(1, len(plan.tops)):  # one column per level
-        upper = (masks[level + 1] if level < plan.top_level
-                 else shapely.Polygon())  # nothing above the top
-        region = drop_noise(masks[level].difference(upper))  # own area
+        region = regions[level]  # own area of this level
         if not region.is_empty:  # level may be absent on this plate
             columns.setdefault(plan.filament_of_level[level], []).append(
                 slab(region, base_top, plan.tops[level]))
@@ -115,7 +113,7 @@ def plate_solids(task: GeometryTask) -> list:
     """
     plan = task.plan  # heights
     levels = level_map(task.maps, plan)  # pixel heights
-    masks, origin = level_masks(
+    masks, regions, origin = level_masks(
         levels, task.maps.outline, task.maps.px_mm, len(plan.tops),
         task.workers)  # nested vector masks
     grid = skin_grid(task, levels, origin)  # shading relief
@@ -123,7 +121,7 @@ def plate_solids(task: GeometryTask) -> list:
     skin = (textured_skin(top_mask, plan.tops[-1], grid)
             if grid is not None and not top_mask.is_empty else None)
     if task.variant == "parts":  # one body per colour
-        return part_solids(masks, plan, skin)
+        return part_solids(masks, regions, plan, skin)
     stack = band_stack(masks, plan.tops)  # flat bands
     return [(0, stack if skin is None else union([stack, skin]))]
 

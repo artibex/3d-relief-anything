@@ -17,6 +17,7 @@ from scipy import ndimage as ndi  # distance transform, dilation
 from skimage.morphology import skeletonize  # stroke length
 
 from relief_anything.engine import settings  # thresholds
+from relief_anything.engine.raster import distance_inside
 from relief_anything.engine.widen import painted_radius_px, thin_centre_lines
 
 BODY_DEPTH_SHARE = 0.001  # deeper dark pixels belong to a thick body
@@ -91,6 +92,9 @@ def is_stroke(part: np.ndarray, maps: StrokeMaps, window: tuple,
     Returns:
         True for a short, thin stroke that lies in the top colour.
     """
+    area = int(part.sum())  # a stroke is small: cheapest test first
+    if area > 2 * limits.max_length * limits.max_thickness:
+        return False
     near = ndi.binary_dilation(part, iterations=RING_PX)  # part + ring
     ring = near & ~part & ~maps.dark[window]  # non-dark neighbours
     if ring.sum() < MIN_RING_PIXELS:  # buried in dark
@@ -99,11 +103,10 @@ def is_stroke(part: np.ndarray, maps: StrokeMaps, window: tuple,
         return False  # borders another colour: part of another motif
     if maps.foreign[window][part].mean() > settings.ENGRAVE_FOREIGN_SHARE:
         return False  # tongues and gems keep their contrast
+    if 2.0 * distance_inside(np.pad(part, 1)).max() >= limits.max_thickness:
+        return False  # pupils stay dark
     length = int(skeletonize(part).sum())  # centre line pixels
-    if not limits.min_length <= length <= limits.max_length:
-        return False  # corner stub or contour line
-    thickness = 2.0 * ndi.distance_transform_edt(part).max()  # widest spot
-    return thickness < limits.max_thickness  # pupils stay dark
+    return limits.min_length <= length <= limits.max_length  # no contour
 
 
 def island_strokes(maps: StrokeMaps, limits: StrokeLimits,
@@ -140,7 +143,7 @@ def hanging_strokes(maps: StrokeMaps, limits: StrokeLimits) -> list:
     Returns:
         List of (window, part mask).
     """
-    depth = ndi.distance_transform_edt(maps.dark)  # half width per pixel
+    depth = distance_inside(maps.dark)  # half width per pixel
     core = depth > limits.body_depth  # centres of thick parts
     if not core.any():  # no outline to hang on
         return []
@@ -201,9 +204,9 @@ def widen_strokes(strokes: np.ndarray, top: np.ndarray, min_px: float,
         return strokes
     radius = painted_radius_px(min_px)  # disc of the groove
     centre = thin_centre_lines(strokes, min_px, spur_px)  # skeletons
-    reach = ndi.distance_transform_edt(~(centre | strokes)) <= 0.5
+    reach = strokes | centre  # the strokes themselves
     if centre.any():  # discs along the thin strokes
-        reach |= ndi.distance_transform_edt(~centre) <= radius
+        reach |= distance_inside(~centre) <= radius
     engraved = reach & top  # engraving only replaces the top colour
     size = 2 * int(np.ceil(radius)) + 1  # odd kernel width
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
