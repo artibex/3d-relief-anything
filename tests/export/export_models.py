@@ -110,9 +110,7 @@ def stepped_model(
     )  # fmt: skip
     return VariantModel(
         variant=variant,
-        filaments=tuple(
-            Filament(f"Colour {k + 1}", COLOURS[k]) for k in range(count)
-        ),
+        filaments=tuple(Filament(f"Colour {k + 1}", COLOURS[k]) for k in range(count)),
         plates=plates,
         first_layer_mm=FIRST_LAYER_MM,
         layer_mm=layer_mm,

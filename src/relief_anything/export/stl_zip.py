@@ -35,9 +35,7 @@ def stl_chunks(vertices: np.ndarray, faces: np.ndarray) -> Iterator[bytes]:
     points = np.asarray(vertices, dtype=np.float32)  # the precision of STL
     for start in range(0, len(faces), CHUNK_FACES):
         corners = points[np.asarray(faces[start : start + CHUNK_FACES], np.int64)]
-        normals = np.cross(
-            corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
-        )
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         lengths = np.linalg.norm(normals, axis=1, keepdims=True)
         records = np.zeros(len(corners), dtype=STL_RECORD)
         # Degenerate triangles keep a zero normal instead of dividing by zero.

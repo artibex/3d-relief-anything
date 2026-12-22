@@ -35,6 +35,7 @@ CONFIG_ENTRY = "Metadata/Slic3r_PE.config"  # the few settings we know
 CHANGES_ENTRY = "Metadata/Prusa_Slicer_custom_gcode_per_print_z.xml"
 TOWER_ENTRY = "Metadata/Prusa_Slicer_wipe_tower_information.xml"
 COLOUR_CHANGE_TYPE = 0  # CustomGCode::ColorChange, printed as M600
+PURGE_MM3 = "140"  # purge volume of a filament change in PrusaSlicer
 NOZZLE_MM = "0.4"  # the only nozzle size the reliefs are designed for
 OBJECT_ID = 1  # one object per project
 VOLUME_MATRIX = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"  # identity
@@ -86,9 +87,7 @@ def _typed_metadata(kind: str, key: str, value: object) -> str:
 
     Args: kind "object" or "volume"; key; value. Returns: XML line.
     """
-    return (
-        f'<metadata type="{kind}" key="{key}" value={xml_attribute(str(value))}/>\n'
-    )
+    return f'<metadata type="{kind}" key="{key}" value={xml_attribute(str(value))}/>\n'
 
 
 def _model_config(title: str, volumes: list) -> str:
@@ -122,6 +121,19 @@ def _bed_shape(bed_mm: tuple[float, float]) -> str:
     return f"0x0,{width}x0,{width}x{depth},0x{depth}"
 
 
+def _purge_matrix(count: int) -> str:
+    """Purge volume for every filament pair, PrusaSlicer's default value.
+
+    Args: count filaments. Returns: comma separated row-major matrix.
+    """
+    # PrusaSlicer's built-in matrix only covers five filaments and crashes above.
+    return ",".join(
+        "0" if row == column else PURGE_MM3
+        for row in range(count)
+        for column in range(count)
+    )
+
+
 def _config_values(
     model: VariantModel, spec: PrinterSpec, placement: Placement
 ) -> dict[str, str]:
@@ -149,6 +161,13 @@ def _config_values(
         # The wipe tower needs relative extrusion and an E reset per layer.
         values |= {
             "single_extruder_multi_material": "0" if spec.tool_changer else "1",
+            # No priming lines across the bed; the tower primes each filament.
+            "single_extruder_multi_material_priming": "0",
+            "wiping_volumes_matrix": _purge_matrix(len(colours)),
+            # Use this matrix; computing one from single-filament defaults
+            # reads past their end and yields broken moves.
+            "wiping_volumes_use_custom_matrix": "1",
+            "filament_purge_multiplier": ",".join(["100%"] * len(colours)),
             "wipe_tower": "1",
             "wipe_tower_x": f"{placement.tower[0]:g}",
             "wipe_tower_y": f"{placement.tower[1]:g}",

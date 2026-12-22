@@ -65,7 +65,7 @@ def _model_file(
     for offset, body in enumerate(bodies):
         filament = model.filaments[body.filament_index]
         attributes = (
-            f' name={xml_attribute(f"{filament.name} {filament.hex}")}'
+            f" name={xml_attribute(f'{filament.name} {filament.hex}')}"
             f' pid="{COLOURS_ID}" pindex="{body.filament_index}"'
         )
         meshes = [(body.vertices, body.faces)]

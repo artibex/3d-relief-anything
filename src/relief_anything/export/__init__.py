@@ -140,16 +140,12 @@ def _write_projects(
     labels = _size_labels(model.plates)
     for index, plate in enumerate(model.plates):
         path = base.with_name(f"{base.name}_{labels[index]}_prusa.3mf")
-        write_prusa_project(
-            path, model, plate, spec, placements[index], bodies[index]
-        )
+        write_prusa_project(path, model, plate, spec, placements[index], bodies[index])
         files.append(OutputFile(path, "prusa_3mf", model.variant))
     return files
 
 
-def _write_neutral(
-    model: VariantModel, bodies: list, base: Path
-) -> list[OutputFile]:
+def _write_neutral(model: VariantModel, bodies: list, base: Path) -> list[OutputFile]:
     """Files that every slicer can read.
 
     Args: model; bodies per plate; base output path without suffix.

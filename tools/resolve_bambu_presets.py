@@ -121,7 +121,11 @@ def build_template(key: str, work_dir: Path, mesh_file: Path) -> dict:
         exports = [  # 1, 2 and 3 filaments of the same colour
             export_project(
                 work_dir / f"{key}_{profile}_{count}",
-                machine, process, filament, ["#808080"] * count, mesh_file,
+                machine,
+                process,
+                filament,
+                ["#808080"] * count,
+                mesh_file,
             )  # fmt: skip
             for count in (1, 2, 3)
         ]
