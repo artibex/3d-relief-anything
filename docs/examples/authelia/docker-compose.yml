@@ -1,0 +1,39 @@
+# relief-anything behind Caddy with an existing Authelia; see ../../reverse-proxy.md.
+
+services:
+  # The hardened service of the main compose file, without a published port.
+  relief-anything:
+    extends:
+      file: ../../../docker-compose.yml
+      service: relief-anything
+    ports: !reset []
+    environment:
+      RELIEF_TRUSTED_PROXIES: 172.30.57.0/24
+    networks:
+      - relief-proxy
+
+  # Terminates TLS and asks Authelia before every request.
+  caddy:
+    image: docker.io/library/caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    restart: unless-stopped
+    networks:
+      - relief-proxy
+      - authelia
+
+networks:
+  relief-proxy:
+    ipam:
+      config:
+        - subnet: 172.30.57.0/24
+  authelia:
+    external: true
+
+volumes:
+  relief-data:
+  caddy-data:

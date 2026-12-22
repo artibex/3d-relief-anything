@@ -1,0 +1,9 @@
+# Only what the image build reads is sent to the daemon.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+!docker/healthcheck.py
+**/__pycache__

@@ -53,6 +53,8 @@ class PaletteColour:
     filament_hex: str  # "#RRGGBB" shown in the slicer
     area_share: float  # share of the printed area, 0 to 1
     two_colour_group: TwoColourGroup  # side in the "two" variant
+    # Image colours the user merged into this entry; they classify like source_rgb.
+    merged_rgbs: tuple[tuple[int, int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -140,6 +142,7 @@ class VariantModel:
     variant: VariantId
     filaments: tuple[Filament, ...]
     plates: tuple[PlateModel, ...]
+    # Layer heights the filament changes are aligned to.
     first_layer_mm: float
     layer_mm: float
     colour_changes: tuple[ColourChange, ...] = ()  # empty for "parts"

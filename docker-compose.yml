@@ -1,0 +1,30 @@
+# relief-anything for this computer only: http://127.0.0.1:8000
+# Settings come from an optional .env file; all variables are in README.md.
+# Behind a reverse proxy with login see docs/reverse-proxy.md.
+
+services:
+  # Read-only, unprivileged and limited; results live in the volume.
+  relief-anything:
+    image: ${RELIEF_IMAGE:-ghcr.io/artibex/3d-relief-anything:latest}
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "127.0.0.1:${RELIEF_PUBLISH_PORT:-8000}:8000"
+    user: "${RELIEF_UID:-10001}:${RELIEF_GID:-10001}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - relief-data:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${RELIEF_MEMORY_LIMIT:-4g}
+    pids_limit: 512
+    restart: unless-stopped
+
+volumes:
+  relief-data:

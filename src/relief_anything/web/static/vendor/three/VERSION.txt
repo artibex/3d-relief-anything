@@ -1,0 +1,7 @@
+three.js 0.185.1 (MIT licence, see LICENSE in this directory)
+Source: npm package "three", files build/three.module.min.js and build/three.core.min.js,
+copied unchanged (the last releases without minified builds are not used).
+
+SHA-256:
+05b2609338c76cd65daf74f3ac515bc9a5045e1b3b33edc07d8c9bd55250fa90  three.core.min.js
+86bcee248b64f44bcfc23c331ae74619061957d59cab040171dcb6fb5900beb6  three.module.min.js

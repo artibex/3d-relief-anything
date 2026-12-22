@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="600" height="600">
+  <!-- Invented logo: a hexagon with three rising bars. -->
+  <path d="M300 30 533.8 165v270L300 570 66.2 435V165z" fill="#16365c"/>
+  <path d="M300 75 494.9 187.5v225L300 525 105.1 412.5v-225z" fill="#f4f4f0"/>
+  <rect x="170" y="320" width="70" height="100" fill="#16365c"/>
+  <rect x="265" y="250" width="70" height="170" fill="#16365c"/>
+  <rect x="360" y="180" width="70" height="240" fill="#e8722a"/>
+</svg>
