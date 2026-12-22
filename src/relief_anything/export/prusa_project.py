@@ -5,8 +5,8 @@ Usage: ``write_prusa_project(path, model, plate, spec, placement, bodies)``.
 The project holds the meshes with a filament per volume, layer heights,
 bed shape and, for layer variants, the changes by height as colour
 changes. PrusaSlicer turns those into M600 (manual change), which works
-on every single-extruder printer; with an MMU or tool changer it pauses
-for the same manual change. No start or end G-code is contained.
+on every single-extruder printer (not tried with an MMU). No start or end
+G-code is contained.
 """
 
 from __future__ import annotations
