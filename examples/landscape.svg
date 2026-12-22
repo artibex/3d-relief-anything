@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420" width="600" height="420">
+  <!-- Own flat landscape: sun, two mountains and a lake. -->
+  <rect width="600" height="420" fill="#9fd3f2"/>
+  <circle cx="470" cy="95" r="55" fill="#ffc93c"/>
+  <path d="M0 310 190 80l190 230z" fill="#44546a"/>
+  <path d="M190 80 130 153l32-8 28 26 30-28 34 10z" fill="#ffffff"/>
+  <path d="M220 310 420 140l180 150v20z" fill="#2d6a4f"/>
+  <rect y="305" width="600" height="115" fill="#1d5c8f"/>
+  <rect x="90" y="340" width="190" height="16" rx="8" fill="#9fd3f2"/>
+  <rect x="330" y="375" width="160" height="16" rx="8" fill="#9fd3f2"/>
+</svg>
