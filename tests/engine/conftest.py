@@ -3,11 +3,15 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+
+# geometry and image tools
 import shapely
 from mesh_checks import as_manifold
 from PIL import Image, ImageDraw, ImageFilter
 
 from relief_anything import engine
+
+# public data types of the app
 from relief_anything.contracts import AnalyzeOptions, ReliefRequest
 
 WHITE, BLACK = (255, 255, 255), (10, 10, 12)
@@ -92,6 +96,7 @@ def ring_png(pictures) -> Path:
     image = Image.new("RGBA", (500, 500), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     draw.ellipse((20, 20, 480, 480), fill=(*GOLD, 255))
+    # cut the hole out of the disc
     draw.ellipse((140, 140, 360, 360), fill=(0, 0, 0, 0))
     return save(image, pictures, "ring.png")
 

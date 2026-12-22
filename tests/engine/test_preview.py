@@ -3,6 +3,8 @@ import io
 
 import numpy as np
 import pytest
+
+# shared drawings and requests
 from conftest import RED, badge, request_for, save
 from PIL import Image, ImageDraw
 
@@ -44,11 +46,13 @@ def test_preview_shows_filament_colours(badge_png, variant):
     request = request_for(badge_png, long_sides_mm=(160.0,))
     image = decode(engine.render_preview(badge_png, request, variant))
     assert max(image.shape[:2]) <= 1200
+    # the corner lies outside the round plate
     assert pixel(image, 0.01, 0.01)[3] == 0
     used = {tuple(c) for c in image[image[..., 3] == 255][:, :3]}
     wanted = {tuple(int(c.filament_hex[i:i + 2], 16) for i in (1, 3, 5))
               for c in request.palette}
     assert used <= wanted
+    # the two colour version uses both filaments
     if variant == "two":
         assert len(used) == 2
     else:
@@ -61,6 +65,7 @@ def test_preview_of_a_large_upload_is_limited(tmp_path):
     path = save(badge(1800), tmp_path, "large.png")
     request = request_for(path, long_sides_mm=(400.0,))
     image = decode(engine.render_preview(path, request, "swap"))
+    # large plates are shrunk to the limit
     assert 800 < max(image.shape[:2]) <= 1200
 
 
@@ -93,6 +98,7 @@ def test_glints_on_shaded_gold_disappear(tmp_path):
     metal = (dark + ramp * (light - dark)).repeat(500, axis=0)
     image = Image.new("RGB", (900, 600), (0, 0, 0))
     image.paste(Image.fromarray(metal.astype(np.uint8)), (50, 50))
+    # add the two white spots
     draw = ImageDraw.Draw(image)
     draw.ellipse((290, 290, 299, 299), fill=(255, 255, 255))  # glint
     draw.rectangle((650, 50, 850, 550), fill=(255, 255, 255))  # field

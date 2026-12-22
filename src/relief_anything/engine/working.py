@@ -16,6 +16,8 @@ from relief_anything.engine.background import fill_outside, foreground_mask
 from relief_anything.engine.classify import Shades
 from relief_anything.engine.colour import rgb_to_lab
 from relief_anything.engine.outline import enclosing_circle, motif_bounds
+
+# filters and resampling shared with study
 from relief_anything.engine.photo import smooth_image
 from relief_anything.engine.study import Study, resize_image
 

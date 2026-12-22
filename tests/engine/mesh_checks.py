@@ -86,6 +86,7 @@ def largest_overlap(parts) -> float:
         for second in range(first + 1, len(solids)):
             common = (solids[first] ^ solids[second]).volume()
             worst = max(worst, abs(common))
+    # 0 means the bodies only touch
     return worst
 
 

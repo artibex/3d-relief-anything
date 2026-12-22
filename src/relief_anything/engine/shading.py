@@ -197,6 +197,7 @@ class ShadeGraph:
         faint = bool(self.shade_only[first]), bool(self.shade_only[second])
         if not compatible(one, two, *faint) or not self.touching(
                 first, second):
+            # incompatible colours never merge
             return 0.0
         soft = self.soft[first, second] / self.total[first, second]
         if soft >= settings.SHADING_SOFT_SHARE:  # the border is a ramp

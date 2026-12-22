@@ -18,6 +18,8 @@ from relief_anything.engine.background import (
 from relief_anything.engine.colour import rgb_to_lab
 from relief_anything.engine.loading import read_image
 from relief_anything.engine.palette import find_colour_groups
+
+# denoising and flat/photo decision
 from relief_anything.engine.photo import detect_mode, smooth_image
 
 MIN_MOTIF_PX = 16  # fewer material pixels are no motif

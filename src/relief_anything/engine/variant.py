@@ -10,6 +10,8 @@ import numpy as np  # present classes
 from relief_anything.contracts import ReliefRequest, VariantModel
 from relief_anything.engine.levels import height_plan
 from relief_anything.engine.model import GeometryTask, build_plate
+
+# one process per plate
 from relief_anything.engine.parallel import limit_threads, process_map
 from relief_anything.engine.plate import PlateTask, classify_plate
 from relief_anything.engine.preview import prepare_job

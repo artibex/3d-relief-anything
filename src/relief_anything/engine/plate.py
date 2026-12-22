@@ -26,6 +26,8 @@ from relief_anything.engine.engrave import (
     widen_strokes,
 )
 from relief_anything.engine.highlights import absorb_highlights
+
+# levels and glints of the variant
 from relief_anything.engine.levels import Scheme
 from relief_anything.engine.outline import (
     build_outline,
@@ -34,6 +36,8 @@ from relief_anything.engine.outline import (
 )
 from relief_anything.engine.parallel import limit_threads
 from relief_anything.engine.study import Study
+
+# thin lines and the scaled image
 from relief_anything.engine.widen import widen_mask, widen_thin_features
 from relief_anything.engine.working import Working, working_image
 
@@ -252,6 +256,7 @@ def widened_classes(task: PlateTask, work: Working, motif: np.ndarray,
     engraved = widen_strokes(
         strokes, classes == top,
         task.request.min_feature_mm / work.px_mm, spur)
+    # everything later steps need from the classes
     return classes, engraved, top_colour
 
 

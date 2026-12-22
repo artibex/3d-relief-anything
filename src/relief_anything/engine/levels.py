@@ -243,4 +243,5 @@ def check_request(request: ReliefRequest, variant: str) -> None:
     if not request.long_sides_mm or len(request.long_sides_mm) > 6:
         raise ReliefError("invalid_request", "one to six sizes")
     if request.outline not in ("motif", "rectangle", "rounded", "circle"):
+        # the web form offers exactly these shapes
         raise ReliefError("invalid_request", "unknown outline")

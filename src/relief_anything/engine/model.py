@@ -12,6 +12,8 @@ from manifold3d import Manifold  # solids
 from relief_anything.contracts import MeshPart, PlateModel, ReliefError
 from relief_anything.engine.levels import HeightPlan
 from relief_anything.engine.meshfix import finished_mesh, solid_arrays
+
+# cores and caps
 from relief_anything.engine.parallel import limit_threads, thread_map
 from relief_anything.engine.plate import PlateMaps
 from relief_anything.engine.solid import band_stack, slab, textured_skin, union
@@ -20,6 +22,8 @@ from relief_anything.engine.texture import (
     shading_height_map,
     texture_grid,
 )
+
+# label maps to polygons
 from relief_anything.engine.vectorise import level_masks
 
 LAYER_PART_NAME = "relief"  # the single body of a layer variant

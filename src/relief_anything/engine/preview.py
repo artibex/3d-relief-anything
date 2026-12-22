@@ -14,6 +14,8 @@ from relief_anything.engine.classify import Shades
 from relief_anything.engine.colour import parse_hex, rgb_to_lab
 from relief_anything.engine.levels import Scheme, check_request, colour_scheme
 from relief_anything.engine.plate import PlateMaps, PlateTask, classify_plate
+
+# the same image study as the analysis
 from relief_anything.engine.study import Study, colour_groups, study_image
 
 ENGRAVED_TINT = 0.8  # the recess looks darker in the preview
