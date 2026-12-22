@@ -10,7 +10,7 @@ import json  # template files
 from dataclasses import dataclass  # the choices of one build
 from functools import cache  # read each template once
 
-from relief_anything.export.catalogue import DATA_DIR
+from relief_anything.export.catalogue import RESOURCE_DIR
 from relief_anything.export.flush import flush_matrix
 
 BED_TYPE = "Textured PEI Plate"  # the standard plate of all Bambu printers
@@ -37,7 +37,7 @@ def load_template(key: str) -> dict:
 
     Args: key template key of the printer. Returns: template dict.
     """
-    return json.loads((DATA_DIR / "bambu" / f"{key}.json").read_text(encoding="utf-8"))
+    return json.loads((RESOURCE_DIR / "bambu" / f"{key}.json").read_text(encoding="utf-8"))
 
 
 def format_mm(value: float) -> str:

@@ -1,0 +1,9 @@
+The files in this directory are derived from Bambu Studio 02.09.02.65 (profile bundle BBL 02.09.00.89):
+resources/profiles/BBL and resources/flush.
+
+Bambu Studio is Copyright (C) Bambu Lab and contributors and is licensed under the
+GNU Affero General Public License, version 3 (AGPL-3.0). Source code and the original
+profiles: https://github.com/bambulab/BambuStudio (tag v02.09.02.65).
+
+They were resolved and compacted by tools/resolve_bambu_presets.py. This project is
+distributed under AGPL-3.0-or-later, see LICENSE.

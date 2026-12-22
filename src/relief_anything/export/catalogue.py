@@ -1,4 +1,4 @@
-"""Printer catalogue read from ``data/printers.json``.
+"""Printer catalogue read from ``resources/printers.json``.
 
 Usage: ``list_printers()`` and ``get_printer(id, bed_mm)`` for the web
 service; ``get_spec(printer)`` gives the export modules the extra data
@@ -15,7 +15,7 @@ from pathlib import Path  # locate the package data
 
 from relief_anything.contracts import PrinterInfo, ReliefError
 
-DATA_DIR = Path(__file__).resolve().parent / "data"  # packaged data files
+RESOURCE_DIR = Path(__file__).resolve().parent / "resources"  # packaged files
 CUSTOM_ID = "custom"  # the entry with a free bed size
 MIN_BED_MM = 50.0  # smallest custom bed that can hold a relief
 MAX_BED_MM = 1000.0  # larger values are certainly typing errors
@@ -84,7 +84,7 @@ def catalogue() -> dict[str, PrinterSpec]:
 
     Args: none. Returns: printer id -> spec; "custom" comes last.
     """
-    document = json.loads((DATA_DIR / "printers.json").read_text(encoding="utf-8"))
+    document = json.loads((RESOURCE_DIR / "printers.json").read_text(encoding="utf-8"))
     specs = [
         _spec_from_entry(entry, document["sources"]) for entry in document["printers"]
     ]

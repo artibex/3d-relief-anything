@@ -16,7 +16,7 @@ from functools import cache  # parse each table once
 import numpy as np  # single precision as in the original
 from skimage.color import deltaE_ciede2000, rgb2lab  # colour matching
 
-from relief_anything.export.catalogue import DATA_DIR
+from relief_anything.export.catalogue import RESOURCE_DIR
 
 MAX_FLUSH_MM3 = 900  # upper limit of the slicer
 MIN_FORMULA_MM3 = 60  # floor of the formula before the nozzle volume
@@ -87,10 +87,10 @@ def formula_volume(source: str, target: str) -> int:
 def _table(file_name: str) -> tuple[tuple[str, ...], np.ndarray, dict]:
     """Read a measured flush table.
 
-    Args: file_name file in data/bambu.
+    Args: file_name file in resources/bambu.
     Returns: colours, their Lab values, (source, target) -> mm3.
     """
-    lines = (DATA_DIR / "bambu" / file_name).read_text().splitlines()
+    lines = (RESOURCE_DIR / "bambu" / file_name).read_text().splitlines()
     colours = tuple(lines[1].split())  # second line lists the measured colours
     pairs = {}
     for line in lines[3:]:

@@ -4,7 +4,7 @@ Usage: ``python tools/resolve_bambu_presets.py`` on a machine with Bambu
 Studio. For every printer it lets the CLI export a small cube with one,
 two and three filaments, learns from the difference which settings hold
 one block per filament, and stores one compact template per printer in
-``src/relief_anything/export/data/bambu/``. The application needs no
+``src/relief_anything/export/resources/bambu/``. The application needs no
 slicer at runtime; rerun this tool after a Bambu Studio update.
 """
 
@@ -23,7 +23,7 @@ from bambu_presets import (
 )
 
 OUTPUT_DIR = (  # package data written by this tool
-    Path(__file__).resolve().parents[1] / "src/relief_anything/export/data/bambu"
+    Path(__file__).resolve().parents[1] / "src/relief_anything/export/resources/bambu"
 )
 FLUSH_FILES = ("flush_data_standard.txt", "flush_data_dual_standard.txt")
 
