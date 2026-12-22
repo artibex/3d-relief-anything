@@ -117,7 +117,8 @@ def nearest_centre(lab: np.ndarray, centres: np.ndarray) -> tuple:
     offsets = (table ** 2).sum(axis=1)  # |c|^2 per centre
     for start in range(0, len(pixels), CHUNK_PIXELS):  # bounded memory
         chunk = pixels[start:start + CHUNK_PIXELS]
-        squared = offsets - 2.0 * (chunk @ table.T)  # without |x|^2
+        # einsum stays on one core; BLAS would spin on all of them
+        squared = offsets - 2.0 * np.einsum("ij,kj->ik", chunk, table)
         winner = squared.argmin(axis=1)  # ties keep the earlier centre
         difference = chunk - table[winner]  # exact distance again
         stop = start + len(chunk)  # end of this chunk
