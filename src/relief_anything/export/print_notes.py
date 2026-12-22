@@ -27,6 +27,8 @@ TEXTS = {
         "folders": "STL-Dateien (je Größe ein Ordner, je Filament eine Datei):",
         "import": "Alle Dateien eines Ordners zusammen laden, als EIN Objekt mit "
         "mehreren Teilen. Nicht verschieben, nicht einzeln auf die Platte legen.",
+        "orca": "OrcaSlicer: die Datei *_colour.3mf oder diese STL-Dateien laden; "
+        "für Bambu-Drucker geht auch das Bambu-Projekt.",
     },
     "en": {
         "title": "Print notes – colour relief",
@@ -42,6 +44,8 @@ TEXTS = {
         "folders": "STL files (one folder per size, one file per filament):",
         "import": "Load all files of a folder together, as ONE object with several "
         "parts. Do not move them or drop them onto the bed one by one.",
+        "orca": "OrcaSlicer: open the *_colour.3mf file or these STL files; "
+        "for Bambu printers the Bambu project works as well.",
     },
 }
 
@@ -97,7 +101,7 @@ def _language_block(
     # Changes first, then where to find the files.
     lines += ["", *_change_lines(model, texts), "", texts["folders"]]
     lines += [f"  {folder}/: {', '.join(files)}" for folder, files in folders.items()]
-    return [*lines, "", texts["import"]]
+    return [*lines, "", texts["import"], texts["orca"]]
 
 
 def print_notes(model: VariantModel, folders: dict[str, list[str]]) -> str:
