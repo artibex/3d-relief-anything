@@ -15,7 +15,8 @@ RULE = "=" * 66  # separates the two languages
 TEXTS = {
     "de": {
         "title": "Druckhinweise – Farbrelief",
-        "layers": "Schichthöhen: erste Schicht {first} mm, danach {layer} mm",
+        "layers": "Schichthöhen (im Druckprofil so einstellen): erste Schicht "
+        "{first} mm, danach {layer} mm",
         "order": "Filamente (Reihenfolge = Slot):",
         "changes": "Filamentwechsel nach Höhe (bei allen Größen gleich):",
         "change": "  ab Schicht {number} (Oberkante {z} mm): {filament}",
@@ -29,7 +30,8 @@ TEXTS = {
     },
     "en": {
         "title": "Print notes – colour relief",
-        "layers": "Layer heights: first layer {first} mm, then {layer} mm",
+        "layers": "Layer heights (set them in the print profile): first layer "
+        "{first} mm, then {layer} mm",
         "order": "Filaments (order = slot):",
         "changes": "Filament changes by height (same for every size):",
         "change": "  from layer {number} (top at {z} mm): {filament}",

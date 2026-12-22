@@ -269,6 +269,7 @@ def test_prusa_project_holds_only_known_settings(prusa):
     if model.variant == "parts":
         assert config["nozzle_diameter"] == ",".join(["0.4"] * count)
         assert len(config["wiping_volumes_matrix"].split(",")) == count**2
+        assert config["extruder_offset"] == ",".join(["0x0"] * count)
         assert config["wipe_tower"] == "1"
     else:
         assert config["nozzle_diameter"] == "0.4"

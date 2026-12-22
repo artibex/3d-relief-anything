@@ -161,13 +161,14 @@ def _config_values(
         # The wipe tower needs relative extrusion and an E reset per layer.
         values |= {
             "single_extruder_multi_material": "0" if spec.tool_changer else "1",
-            # No priming lines across the bed; the tower primes each filament.
+            # No priming lines and no skirt: the tower primes every filament.
             "single_extruder_multi_material_priming": "0",
+            "skirts": "0",
+            # One row per filament: its size tells the tower how many there are.
             "wiping_volumes_matrix": _purge_matrix(len(colours)),
-            # Use this matrix; computing one from single-filament defaults
-            # reads past their end and yields broken moves.
-            "wiping_volumes_use_custom_matrix": "1",
-            "filament_purge_multiplier": ",".join(["100%"] * len(colours)),
+            # Read per filament without a bounds check; one value gives
+            # undefined tool change moves.
+            "extruder_offset": ",".join(["0x0"] * len(colours)),
             "wipe_tower": "1",
             "wipe_tower_x": f"{placement.tower[0]:g}",
             "wipe_tower_y": f"{placement.tower[1]:g}",
