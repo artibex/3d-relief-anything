@@ -12,7 +12,7 @@ from manifold3d import Manifold  # solids
 from relief_anything.contracts import MeshPart, PlateModel, ReliefError
 from relief_anything.engine.levels import HeightPlan
 from relief_anything.engine.meshfix import finished_mesh, solid_arrays
-from relief_anything.engine.parallel import limit_threads, process_map
+from relief_anything.engine.parallel import limit_threads, thread_map
 from relief_anything.engine.plate import PlateMaps
 from relief_anything.engine.solid import band_stack, slab, textured_skin, union
 from relief_anything.engine.texture import (
@@ -151,7 +151,7 @@ def build_plate(task: GeometryTask) -> PlateModel:
     solids = plate_solids(task)  # boolean results
     planes = (0.0, *task.plan.tops)  # the flat surfaces of the model
     arrays = [(*solid_arrays(solid), planes) for _, solid in solids]
-    meshes = process_map(finish_arrays, arrays, task.workers)  # cleanup
+    meshes = thread_map(finish_arrays, arrays, task.workers)  # cleanup
     parts = []  # finished parts
     for (filament, _), (vertices, faces) in zip(solids, meshes, strict=True):
         if not len(faces):  # nothing of this colour survived
