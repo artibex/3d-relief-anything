@@ -94,7 +94,8 @@ def mask_to_geometry(mask: np.ndarray, px_mm: float):
     """
     polygons = rings_to_polygons(find_rings(mask, px_mm))  # nested
     valid = [p if p.is_valid else p.buffer(0) for p in polygons]
-    return shapely.union_all(valid) if valid else Polygon()
+    parts = polygons_of(shapely.geometrycollections(valid))  # disjoint
+    return shapely.multipolygons(parts) if parts else Polygon()
 
 
 def polygons_of(geometry) -> list:
@@ -110,63 +111,47 @@ def polygons_of(geometry) -> list:
             if part.geom_type == "Polygon" and not part.is_empty]
 
 
-def open_region(region, min_area_mm2: float):
-    """Keep only parts that are neither slivers nor specks.
+def noded_faces(masks: list) -> tuple:
+    """Cut the plate along all mask borders at once.
 
     Args:
-        region: Geometry.
-        min_area_mm2: Smallest area.
+        masks: Raw masks M0..Mn; M0 is the plate.
 
     Returns:
-        Union of the kept parts with unchanged vertices, so borders
-        shared with other masks stay identical.
-    """
-    kept = [part for part in polygons_of(region)
-            if part.area >= min_area_mm2
-            and not part.buffer(-settings.SLIVER_RADIUS_MM).is_empty]
-    return shapely.union_all(kept) if kept else Polygon()
-
-
-def clean_nested_masks(masks: list) -> list:
-    """Make nested masks sliver free, from the top band down.
-
-    Args:
-        masks: Raw masks M0..Mn.
-
-    Returns:
-        Cleaned nested masks; a removed sliver falls to the band below.
-    """
-    cleaned = list(masks)  # M0 stays as it is
-    upper = Polygon()  # nothing above the top
-    for level in range(len(masks) - 1, 0, -1):  # Mn ... M1
-        clipped = masks[level].intersection(masks[0])  # inside the plate
-        region = clipped.difference(upper)  # this band only
-        region = open_region(region, settings.MIN_REGION_AREA_MM2)
-        upper = shapely.union_all([upper, region])  # nest again
-        cleaned[level] = upper
-    return cleaned
-
-
-def noded_bands(masks: list) -> list:
-    """Split nested masks into disjoint, exactly noded level regions.
-
-    Args:
-        masks: Nested masks M0..Mn.
-
-    Returns:
-        Regions R0..Rn of one valid coverage (shared borders have the
-        same vertices on both sides).
+        (faces, level per face, one point inside every face). The level
+        is the highest mask that contains the face, -1 outside the plate.
     """
     borders = [mask.boundary for mask in masks if not mask.is_empty]
     faces = shapely.get_parts(shapely.polygonize(
         [shapely.union_all(borders)]))  # union nodes all crossings
-    points = shapely.point_on_surface(faces)  # one probe per face
-    xy = shapely.get_coordinates(points)  # for the containment test
-    level = np.full(len(faces), -1)  # -1: a hole of the plate
-    for number, mask in enumerate(masks):  # highest containing mask wins
-        shapely.prepare(mask)  # many probes per mask
-        level[shapely.contains_xy(mask, xy[:, 0], xy[:, 1])] = number
-    return [dissolve(faces[level == number]) for number in range(len(masks))]
+    probes = shapely.point_on_surface(faces)  # one per face
+    xy = shapely.get_coordinates(probes)  # for the containment test
+    level = np.full(len(faces), -1)  # outside until proven inside
+    inside = []  # containment per mask
+    for mask in masks:  # many probes per mask: prepare it
+        shapely.prepare(mask)
+        inside.append(shapely.contains_xy(mask, xy[:, 0], xy[:, 1]))
+    for number, hits in enumerate(inside):  # highest mask wins
+        level[hits] = number
+    level[~inside[0]] = -1  # nothing outside the plate
+    return faces, level, probes
+
+
+def is_sliver(part) -> bool:
+    """True if a region part is too small or too thin to print.
+
+    Args:
+        part: Polygon.
+
+    Returns:
+        bool.
+    """
+    if part.area < settings.MIN_REGION_AREA_MM2:  # a speck
+        return True
+    radius = settings.SLIVER_RADIUS_MM  # half of the thinnest width
+    if part.area > radius * part.length:  # surely holds such a disc
+        return False
+    return part.buffer(-radius).is_empty
 
 
 def dissolve(pieces) -> object:
@@ -181,16 +166,44 @@ def dissolve(pieces) -> object:
     return shapely.coverage_union_all(pieces) if len(pieces) else Polygon()
 
 
-def simplify_bands(masks: list) -> list:
+def clean_regions(masks: list) -> list:
+    """Disjoint, sliver free level regions of the raw nested masks.
+
+    Args:
+        masks: Raw masks M0..Mn.
+
+    Returns:
+        Regions R0..Rn of one valid coverage (shared borders have the
+        same vertices on both sides). A removed sliver falls to the
+        band below.
+    """
+    faces, level, probes = noded_faces(masks)  # one noding for all
+    regions = [Polygon()] * len(masks)  # filled from the top down
+    for number in range(len(masks) - 1, 0, -1):  # Mn ... M1
+        chosen = np.flatnonzero(level == number)  # faces of this band
+        parts = polygons_of(dissolve(faces[chosen]))  # connected areas
+        bad = [part for part in parts if is_sliver(part)]
+        if bad:  # their faces drop one level
+            tree = shapely.STRtree(probes[chosen])  # which faces?
+            found = tree.query(np.array(bad), predicate="contains")[1]
+            level[chosen[found]] = number - 1
+        kept = [part for part in parts if not is_sliver(part)]
+        regions[number] = (shapely.multipolygons(kept) if kept
+                           else Polygon())  # parts stay disjoint
+    regions[0] = dissolve(faces[level == 0])  # the base keeps the rest
+    return regions
+
+
+def simplify_bands(regions: list) -> list:
     """Simplify all borders without breaking shared edges.
 
     Args:
-        masks: Nested masks M0..Mn.
+        regions: Regions R0..Rn of a valid coverage.
 
     Returns:
-        Disjoint level regions R0..Rn that share their borders exactly.
+        Simplified regions that still share their borders exactly.
     """
-    regions = noded_bands(masks)  # disjoint and noded
+    regions = list(regions)  # keep the caller's list
     present = [index for index, r in enumerate(regions) if not r.is_empty]
     simple = shapely.coverage_simplify(
         [regions[index] for index in present], settings.SIMPLIFY_MM)
@@ -234,7 +247,7 @@ def level_masks(levels: np.ndarray, outline: np.ndarray, px_mm: float,
                          for level in range(1, count)]  # nested pixels
     raw = thread_map(lambda mask: mask_to_geometry(mask, px_mm), bools,
                      workers)  # contours per level
-    regions = simplify_bands(clean_nested_masks(raw))  # printable
+    regions = simplify_bands(clean_regions(raw))  # printable
     origin = np.array(shapely.total_bounds(regions)[:2])  # lower left
     regions = [shapely.transform(region, lambda xy: xy - origin)
                for region in regions]  # model starts at zero
