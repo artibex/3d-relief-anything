@@ -288,6 +288,7 @@ def check_subject(base: str) -> None:
     analysis = json.loads(answer).get("analysis", {})
     # Removed background is the sign that the cut-out was read.
     expect(bool(analysis.get("background_removed")), "background removed", answer)
+    # The palette of the cut-out drives the build.
     relief = {
         "palette": analysis["palette"],
         "long_sides_mm": [60],
