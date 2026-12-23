@@ -5,7 +5,7 @@ Usage: ``app.include_router(router)``; documented in docs/api.md.
 from __future__ import annotations
 
 import gzip  # the surface compresses very well
-from dataclasses import asdict  # analysis as JSON
+from dataclasses import asdict, replace  # analysis as JSON, swapped background
 from pathlib import Path  # stored image
 from typing import Annotated  # parameter metadata
 
@@ -14,7 +14,7 @@ from fastapi.concurrency import run_in_threadpool  # file work off the loop
 from fastapi.responses import Response  # PNG answer
 
 from relief_anything.build import load_backend
-from relief_anything.contracts import AnalyzeOptions
+from relief_anything.contracts import AnalyzeOptions, ReliefError
 from relief_anything.web.errors import ApiError
 
 # Bodies and shared services.
@@ -74,6 +74,26 @@ def checked_request(services: Services, body: ReliefRequestIn):
     return request
 
 
+def engine_input(services: Services, image: Path, choices):
+    """Give the engine the stored cut-out when the subject was asked for.
+
+    Args:
+        services: Running services.
+        image: Stored upload.
+        choices: AnalyzeOptions or ReliefRequest.
+
+    Returns:
+        (image, choices, warnings) as the engine shall see them.
+
+    Raises:
+        ReliefError: ai_unavailable or subject_not_ready.
+    """
+    chosen, background, warnings = services.subjects.resolve(
+        image.parent, image, choices.background
+    )
+    return chosen, replace(choices, background=background), warnings
+
+
 async def _analyse(
     services: Services, image: Path, options: AnalyzeOptions, key: tuple | None = None
 ) -> dict:
@@ -88,8 +108,12 @@ async def _analyse(
     Returns:
         The analysis as JSON data.
     """
+    image, options, extra = engine_input(services, image, options)
     arguments = (services.backends, image, options)
-    return asdict(await services.quick.run(analyse_task, arguments, key))
+    analysis = asdict(await services.quick.run(analyse_task, arguments, key))
+    # Says why the original is shown although the subject was asked for.
+    analysis["warnings"] = [*analysis["warnings"], *extra]
+    return analysis
 
 
 @router.post("", status_code=201)
@@ -109,7 +133,12 @@ async def create_upload(
         {"id", "name", "analysis"}.
     """
     services = services_of(request)
+    # A new upload has no cut-out yet, so nothing needs to be stored.
+    if options.background == "subject":
+        available = services.subjects.available()
+        raise ReliefError("subject_not_ready" if available else "ai_unavailable")
     await run_in_threadpool(services.ensure_space)
+    # Every upload gets a folder under a random id.
     upload_id, folder = services.storage.create("uploads")
     try:
         image = await run_in_threadpool(
@@ -160,6 +189,8 @@ async def _draw(request: Request, upload_id: str, body: PreviewIn, task) -> byte
     services = services_of(request)
     image, _ = upload_image(services, upload_id)
     relief = checked_request(services, body.request)
+    # For the subject this is the stored cut-out; nothing is computed here.
+    image, relief, _warnings = engine_input(services, image, relief)
     # Everything the spawned worker needs travels with the call.
     arguments = (services.backends, image, relief, body.variant)
     # A newer request of the same upload replaces a waiting one.
@@ -214,5 +245,8 @@ def delete_upload(request: Request, upload_id: str) -> None:
     Returns:
         Nothing.
     """
-    storage = services_of(request).storage
-    storage.remove(storage.find("uploads", upload_id))
+    services = services_of(request)
+    folder = services.storage.find("uploads", upload_id)
+    # A running model must not write into the removed folder.
+    services.subjects.cancel(upload_id)
+    services.storage.remove(folder)

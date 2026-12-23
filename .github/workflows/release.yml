@@ -1,4 +1,5 @@
-# Publishes ghcr.io/artibex/3d-relief-anything from main and from tags v*.
+# Publishes ghcr.io/artibex/3d-relief-anything from main and from tags v*, with
+# and without photo AI (tags with and without the suffix -photo-ai).
 # Every architecture is built, smoke tested and scanned before its push.
 name: Release image
 
@@ -20,29 +21,43 @@ jobs:
 
   # One native runner per architecture, so the smoke test really executes.
   image:
+    name: image ${{ matrix.variant }} ${{ matrix.arch }}
     needs: checks
     strategy:
       matrix:
+        arch: [amd64, arm64]
+        variant: [standard, photo-ai]
+        # Adds the values that belong to one architecture or variant.
         include:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
+          - variant: standard
+            photo_ai: "0"
+            suffix: ""
+          - variant: photo-ai
+            photo_ai: "1"
+            suffix: -photo-ai
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
       contents: read
       packages: write
+    env:
+      PHOTO_AI: ${{ matrix.photo_ai }}
+      # Name of this build in the registry, completed with IMAGE in each step.
+      BUILD_TAG: sha-${{ github.sha }}-${{ matrix.arch }}${{ matrix.suffix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         run: >-
           make image ENGINE=docker SECURITY_REFRESH="${GITHUB_RUN_ID}"
-          IMAGE="${IMAGE}:sha-${GITHUB_SHA}-${{ matrix.arch }}"
+          IMAGE="${IMAGE}:${BUILD_TAG}"
       - name: Smoke test
-        run: make smoke ENGINE=docker IMAGE="${IMAGE}:sha-${GITHUB_SHA}-${{ matrix.arch }}"
+        run: make smoke ENGINE=docker IMAGE="${IMAGE}:${BUILD_TAG}"
       - name: Vulnerability scan
-        run: make scan ENGINE=docker IMAGE="${IMAGE}:sha-${GITHUB_SHA}-${{ matrix.arch }}"
+        run: make scan ENGINE=docker IMAGE="${IMAGE}:${BUILD_TAG}"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -50,11 +65,19 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       # Exactly the tested image is pushed.
       - name: Push
-        run: docker push "${IMAGE}:sha-${GITHUB_SHA}-${{ matrix.arch }}"
+        run: docker push "${IMAGE}:${BUILD_TAG}"
 
-  # One multi-arch name over the two tested images.
+  # One multi-arch name over the two tested images, once per variant.
   manifest:
+    name: manifest ${{ matrix.variant }}
     needs: image
+    strategy:
+      matrix:
+        include:
+          - variant: standard
+            suffix: ""
+          - variant: photo-ai
+            suffix: -photo-ai
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -71,6 +94,11 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
+          # onlatest: without it the automatic "latest" tag of a release would
+          # carry no suffix and point to the photo AI image.
+          flavor: |
+            latest=auto
+            suffix=${{ matrix.suffix }},onlatest=true
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=branch
@@ -79,8 +107,14 @@ jobs:
       - name: Create the manifest list
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
+          SUFFIX: ${{ matrix.suffix }}
         run: |
           tag_options=()
-          while IFS= read -r tag; do tag_options+=(--tag "$tag"); done <<< "$TAGS"
+          while IFS= read -r tag; do
+            # A photo AI image must never take a name of the standard image.
+            [[ $tag == *"$SUFFIX" ]] || { echo "unexpected tag $tag" >&2; exit 1; }
+            tag_options+=(--tag "$tag")
+          done <<< "$TAGS"
           docker buildx imagetools create "${tag_options[@]}" \
-            "${IMAGE}:sha-${GITHUB_SHA}-amd64" "${IMAGE}:sha-${GITHUB_SHA}-arm64"
+            "${IMAGE}:sha-${GITHUB_SHA}-amd64${SUFFIX}" \
+            "${IMAGE}:sha-${GITHUB_SHA}-arm64${SUFFIX}"

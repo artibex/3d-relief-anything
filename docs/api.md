@@ -7,12 +7,15 @@ something are refused when another web page started them (`Sec-Fetch-Site` /
 | Method and path | Body | Answer |
 |---|---|---|
 | `GET /api/health` | – | `{"status": "ok", "version", "engine", "export"}` |
-| `GET /api/config` | – | `{"max_upload_mb", "max_pixels", "retention_hours"}` |
+| `GET /api/config` | – | `{"max_upload_mb", "max_pixels", "retention_hours", "photo_ai"}` |
 | `GET /api/printers` | – | `{"printers": [PrinterInfo]}`, the last entry is `custom` |
 | `POST /api/uploads?max_colours&mode&background` | multipart field `file` | 201 `{"id", "name", "analysis"}` |
 | `POST /api/uploads/{id}/analysis` | `{"max_colours", "mode", "background"}` | `{"analysis"}` |
 | `POST /api/uploads/{id}/surface` | `{"request", "variant"}` | binary height field for the live 3D view |
 | `POST /api/uploads/{id}/preview` | `{"request", "variant"}` | PNG, for browsers without WebGL |
+| `POST /api/uploads/{id}/subject` | – | 202 subject status, starts the cut-out |
+| `GET /api/uploads/{id}/subject` | – | subject status, for polling |
+| `POST /api/uploads/{id}/subject/cancel` | – | subject status, its process has ended |
 | `DELETE /api/uploads/{id}` | – | 204 |
 | `POST /api/jobs` | `{"upload_id", "request"}` | 202 job |
 | `GET /api/jobs/{id}` | – | job |
@@ -39,6 +42,42 @@ A job looks like this:
  "warnings": ["low_resolution"]}
 ```
 
+## Subject cut-out (optional)
+
+`"photo_ai": true` in `/api/config` means that the server can cut out the main
+subject of a photo with the ready-made model BiRefNet-lite
+(`RELIEF_PHOTO_AI_MODEL` and the `photo-ai` extra).
+
+```json
+{"state": "none|queued|running|done|failed|cancelled", "progress": 0.15,
+ "step": "subject_model", "error": "", "warnings": [], "queue_position": 0}
+```
+
+- Only `POST …/subject` starts the model. A finished cut-out is stored next to
+  the upload and never computed again; a failed or cancelled one may be repeated.
+- One model runs at a time on the whole server, three more may wait, then
+  `queue_full`. A run takes 15 to 60 seconds; poll about once a second. Cancel,
+  deleting the upload and stopping the server end its process.
+- `error` of a failed run: `not_enough_memory`, `time_limit`, `worker_crashed`,
+  `ai_unavailable`, `server_restarted`, an image error or `internal_error`.
+- `warnings` of a finished run say why the original image is used:
+  `no_subject_found` (less than 3 % of the picture), `already_transparent` (the
+  image has transparency or is a drawing).
+
+Afterwards send `"background": "subject"` to `…/analysis`, `…/surface`,
+`…/preview` or `POST /api/jobs`. The server hands the stored cut-out to the
+engine; the warnings above appear in the analysis and in the job. Before the run
+has finished these answer `subject_not_ready`, without the feature
+`ai_unavailable`. An upload itself cannot ask for `subject`.
+
+The uploaded file is never changed. The cut-out (`subject.png`, at most 3000 px
+long side) counts towards `RELIEF_DATA_MAX_MB` and leaves with the upload; a
+build copies it into its job folder.
+
+The model process is started only when `RELIEF_PHOTO_AI_MEMORY_MB` (7500) is
+free, both on the host and within the container limit, and is ended when it
+takes more, or after `RELIEF_PHOTO_AI_TIMEOUT_S` (300).
+
 ## Live requests
 
 Analysis, surface and preview run in a few warm worker processes. A worker is
@@ -58,13 +97,13 @@ the server log.
 |---|---|
 | 403 | `forbidden_origin` |
 | 404 | `not_found` |
-| 409 | `job_not_finished`, `superseded` |
+| 409 | `job_not_finished`, `superseded`, `subject_not_ready` |
 | 413 | `file_too_large`, `too_many_pixels` |
 | 415 | `unsupported_type` |
 | 422 | `invalid_request`, `invalid_image`, `svg_external_reference`, `time_limit`, `memory_limit` and the codes of engine and export |
 | 429 | `rate_limited` (with `Retry-After`) |
 | 500 | `internal_error`, `worker_crashed` |
-| 503 | `busy`, `queue_full` (with `Retry-After`), `engine_unavailable` |
+| 503 | `busy`, `queue_full` (with `Retry-After`), `engine_unavailable`, `ai_unavailable` |
 | 507 | `storage_full` |
 
 ## Surface format

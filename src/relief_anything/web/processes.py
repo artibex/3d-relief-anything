@@ -56,6 +56,7 @@ class Limits:
     timeout_s: float = 0
     memory_mb: int = 0  # resident memory of all workers and their children
     file_mb: int = 0  # largest file a worker may write
+    data_factor: int = 1  # kernel limit of a worker, as multiple of memory_mb
 
 
 def process_tree(root_pid: int) -> list[int]:
@@ -144,7 +145,7 @@ def apply_limits(limits: Limits, threads: int) -> None:
     # A crashed worker must not write a core dump into the data folder.
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     wanted = {
-        resource.RLIMIT_DATA: limits.memory_mb,
+        resource.RLIMIT_DATA: limits.memory_mb * limits.data_factor,
         resource.RLIMIT_FSIZE: limits.file_mb,
     }
     for kind, megabytes in wanted.items():

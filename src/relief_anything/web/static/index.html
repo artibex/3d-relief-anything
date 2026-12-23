@@ -80,6 +80,21 @@
 
       <div id="panel" class="panel">
         <div class="panel-scroll">
+          <section id="subject-box" class="subject-box" aria-labelledby="subject-heading" hidden>
+            <h3 id="subject-heading" class="visually-hidden" data-i18n="subject_start">Motiv freistellen</h3>
+            <div class="stacked">
+              <button type="button" id="subject-start" class="large" aria-describedby="subject-hint" data-i18n="subject_start">Motiv freistellen</button>
+              <button type="button" id="subject-cancel" class="large off" aria-describedby="subject-progress" data-i18n="subject_cancel">Freistellen abbrechen</button>
+              <button type="button" id="subject-back" class="large off" data-i18n="subject_back">Ursprünglicher Hintergrund</button>
+            </div>
+            <div class="stacked">
+              <p id="subject-hint" class="note" data-i18n="subject_hint">Dauert bis zu einer Minute. Am besten für Menschen, Tiere und Dinge, nicht für Landschaften.</p>
+              <p id="subject-progress" class="note off"></p>
+              <p id="subject-active" class="note off" data-i18n="subject_active">Das Motiv ist freigestellt.</p>
+              <p id="subject-note" class="note off"></p>
+            </div>
+          </section>
+
           <ul id="warnings" class="warnings"></ul>
 
           <section id="result" aria-labelledby="result-heading" hidden>

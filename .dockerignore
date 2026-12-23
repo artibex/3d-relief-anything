@@ -4,6 +4,7 @@
 !uv.lock
 !README.md
 !LICENSE
+!LICENSES/
 !src/
 !docker/healthcheck.py
 **/__pycache__

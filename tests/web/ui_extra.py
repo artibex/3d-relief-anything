@@ -22,11 +22,27 @@ SURFACES_ABOVE = (
 )
 
 
-def start_server(data_dir: Path) -> tuple[subprocess.Popen, str]:
+def number(text: str) -> float:
+    """Read a value as the German page writes it.
+
+    Args:
+        text: Content of a value field.
+
+    Returns:
+        The number.
+    """
+    return float(text.replace(",", "."))
+
+
+def start_server(
+    data_dir: Path, photo_ai: bool = False, environment: dict | None = None
+) -> tuple[subprocess.Popen, str]:
     """Run the fake server on a free port.
 
     Args:
         data_dir: Data folder.
+        photo_ai: Offer the (fake) subject cut-out.
+        environment: Variables of the server process, default the own ones.
 
     Returns:
         (process, base URL).
@@ -36,7 +52,8 @@ def start_server(data_dir: Path) -> tuple[subprocess.Popen, str]:
         port = probe.getsockname()[1]
     # The server runs like a user would run it.
     command = [sys.executable, str(SERVER), "--port", str(port)]
-    process = subprocess.Popen([*command, "--data-dir", str(data_dir)])  # noqa: S603
+    command += ["--data-dir", str(data_dir), *(["--photo-ai"] if photo_ai else [])]
+    process = subprocess.Popen(command, env=environment)  # noqa: S603
     url = f"http://127.0.0.1:{port}/"
     for _ in range(100):
         try:

@@ -1,7 +1,8 @@
 """Drive the interface in a real headless browser and check what users rely on.
 
 Usage: ``uv run --with playwright==1.63.0 python tests/web/ui_check.py --out DIR``
-(``--chromium PATH`` uses an installed browser, ``--url`` a running server,
+(``--feature off|on`` checks only one kind of server,
+``--chromium PATH`` uses an installed browser, ``--url`` a running server,
 ``--measure`` also times the way from a released slider to the new model).
 Goes by keyboard from an example to the download, checks contrast, sizes,
 covered controls, the main button, console errors, both languages and the
@@ -15,34 +16,18 @@ import tempfile  # server data
 from pathlib import Path  # screenshots
 
 from playwright.sync_api import sync_playwright  # browser
-from ui_audit import AUDIT, COVERED, HEIGHTS, MAIN_VISIBLE
-from ui_extra import BUILD_TIMEOUT_MS, measure, start_server, without_webgl
-
-MAX_TABS = 120  # keyboard walk before giving up
-GPU = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
-# The model is current and more answers than n have arrived.
-SETTLED = """n => { const box = document.getElementById('canvas-box');
-  return box.dataset.busy === 'false' && Number(box.dataset.surfaces) > n }"""
-# Viewport, device scale and colour scheme of every pass.
-VIEWS = {
-    "desktop-dark": ((1280, 900), 1, "dark"),
-    "desktop-light": ((1280, 900), 1, "light"),
-    "phone-dark": ((390, 844), 2, "dark"),
-    # 200 % browser zoom halves the CSS pixels of a 1280 x 900 window.
-    "zoom200-light": ((640, 450), 2, "light"),
-}
-
-
-def number(text: str) -> float:
-    """Read a value as the German page writes it.
-
-    Args:
-        text: Content of a value field.
-
-    Returns:
-        The number.
-    """
-    return float(text.replace(",", "."))
+from ui_audit import (
+    AUDIT,
+    COVERED,
+    GPU,
+    HEIGHTS,
+    MAIN_VISIBLE,
+    MAX_TABS,
+    SETTLED,
+    VIEWS,
+)
+from ui_extra import BUILD_TIMEOUT_MS, measure, number, start_server, without_webgl
+from ui_subject import feature_walk, server_environment
 
 
 class Run:
@@ -402,7 +387,7 @@ class Run:
         return self.page.evaluate(HEIGHTS)
 
 
-def one_pass(browser, name: str, url: str, out: Path) -> bool:
+def one_pass(browser, name: str, url: str, out: Path, walk=Run.walk) -> bool:
     """Run one viewport and print its result.
 
     Args:
@@ -410,6 +395,7 @@ def one_pass(browser, name: str, url: str, out: Path) -> bool:
         name: Key of VIEWS.
         url: Server address.
         out: Screenshot folder.
+        walk: Journey to check, called as walk(run, url).
 
     Returns:
         True when something was found.
@@ -424,7 +410,7 @@ def one_pass(browser, name: str, url: str, out: Path) -> bool:
     )
     run = Run(context.new_page(), name, out)
     try:
-        run.walk(url)
+        walk(run, url)
     except Exception:
         # Show what the browser saw before the walk stopped.
         print(f"{name} stopped; findings: {run.findings} console: {run.errors}")
@@ -457,34 +443,48 @@ def main() -> int:
     parser.add_argument("--url", help="check a running server instead of the fakes")
     parser.add_argument("--measure", action="store_true", help="time the sliders")
     parser.add_argument("--view", choices=VIEWS, action="append", help="only these")
+    parser.add_argument("--feature", choices=("off", "on"), help="default both")
+    # Everything the walk can be told.
     arguments = parser.parse_args()
     # Screenshots go where the caller wants.
     arguments.out.mkdir(parents=True, exist_ok=True)
-    launch = {"executable_path": arguments.chromium} if arguments.chromium else {}
-    failed = False
+    launch, failed = {}, False
+    # Without the option Playwright uses its own browser.
+    if arguments.chromium:
+        launch["executable_path"] = arguments.chromium
+    # A given server is checked as it is, for example with the real engine.
+    features = ["off"] if arguments.url else ["off", "on"]
     with tempfile.TemporaryDirectory() as work, sync_playwright() as playwright:
-        # A given server is checked as it is, for example with the real engine.
-        process, url = None, arguments.url
-        if not url:
-            process, url = start_server(Path(work) / "data")
-        try:
-            browser = playwright.chromium.launch(**launch, args=GPU)
-            for name in arguments.view or VIEWS:
-                failed = one_pass(browser, name, url, arguments.out) or failed
-            # Timing runs in its own page.
-            if arguments.measure:
-                page = browser.new_page(locale="de-DE")
-                measure(Run(page, "measure", arguments.out), url)
-            browser.close()
-            # Separate browser without 3D.
-            errors = without_webgl(playwright.chromium, launch, url, arguments.out)
-            print(f"without WebGL: {len(errors)} errors {errors}")
-            failed = failed or bool(errors)
-        finally:
-            # An own server must end with the check.
-            if process:
-                process.terminate()
-                process.wait(20)
+        for feature in [arguments.feature] if arguments.feature else features:
+            process, url = None, arguments.url
+            out = arguments.out / f"photo-ai-{feature}"
+            out.mkdir(exist_ok=True)
+            # One server per state of the feature.
+            if not url:
+                data, environment = Path(work) / feature, server_environment(Path(work))
+                process, url = start_server(data, feature == "on", environment)
+            try:
+                print(f"--- photo AI {feature}")
+                browser = playwright.chromium.launch(**launch, args=GPU)
+                # Besides the old journey, the one of this feature state.
+                extra = [] if arguments.url else [feature_walk(feature, Path(work))]
+                for name in arguments.view or VIEWS:
+                    for walk in (Run.walk, *extra):
+                        failed = one_pass(browser, name, url, out, walk) or failed
+                # Timing runs in its own page.
+                if arguments.measure:
+                    page = browser.new_page(locale="de-DE")
+                    measure(Run(page, "measure", out), url)
+                browser.close()
+                # Separate browser without 3D.
+                errors = without_webgl(playwright.chromium, launch, url, out)
+                print(f"without WebGL: {len(errors)} errors {errors}")
+                failed = failed or bool(errors)
+            finally:
+                # An own server must end with the check.
+                if process:
+                    process.terminate()
+                    process.wait(20)
     return int(failed)
 
 

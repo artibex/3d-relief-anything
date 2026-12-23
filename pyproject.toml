@@ -48,4 +48,7 @@ select = ["B", "D1", "E", "F", "I", "S", "UP", "W"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["slicer: needs a locally installed slicer"]
+markers = [
+    "slicer: needs a locally installed slicer",
+    "photo_model: runs the real photo model, needs RELIEF_PHOTO_AI_MODEL",
+]

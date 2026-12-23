@@ -1,6 +1,7 @@
 # relief-anything for this computer only: http://127.0.0.1:8000
 # Settings come from an optional .env file; all variables are in README.md.
 # Behind a reverse proxy with login see docs/reverse-proxy.md.
+# With photo AI (subject cut-out) add docker-compose.photo-ai.yml.
 
 services:
   # Read-only, unprivileged and limited; results live in the volume.

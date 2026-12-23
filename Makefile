@@ -3,15 +3,27 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 ENGINE ?= $(shell command -v podman > /dev/null && echo podman || echo docker)
-IMAGE ?= relief-anything:dev
+# PHOTO_AI=1 selects the optional image with photo AI in every container command.
+PHOTO_AI ?= 0
+ifneq ($(filter-out 0 1,$(PHOTO_AI)),)
+$(error PHOTO_AI must be 1 or 0, not "$(PHOTO_AI)")
+endif
+# Stage, tag suffix and smoke test mode of that image; empty without it.
+AI_TARGET := $(if $(filter 1,$(PHOTO_AI)),photo-ai)
+IMAGE ?= relief-anything:dev$(AI_TARGET:%=-%)
 # Docker that needs root: make up ENGINE="sudo docker"
 COMPOSE ?= $(ENGINE) compose
+# The second file swaps the image and raises the memory limit.
+ifdef AI_TARGET
+override COMPOSE += -f docker-compose.yml -f docker-compose.photo-ai.yml
+endif
 SERVICE := relief-anything
 # A new value rebuilds the layer with the operating system updates.
 SECURITY_REFRESH ?= $(shell date +%F)
 PLAYWRIGHT := playwright==1.63.0
 # Only podman needs to be told to keep the HEALTHCHECK.
-BUILD_FLAGS = $(if $(filter podman,$(ENGINE)),--format docker)
+BUILD_FLAGS = $(if $(filter podman,$(ENGINE)),--format docker) \
+	$(AI_TARGET:%=--target %)
 # Own sources for the coding rules; vendored libraries are excluded.
 SOURCES = $(shell git ls-files -- '*.py' '*.js' '*.sh' ':!:*/vendor/*' ':!:.github/qa/*')
 export PYTHONDONTWRITEBYTECODE := 1
@@ -75,8 +87,8 @@ image: ## build the container image
 	$(ENGINE) build $(BUILD_FLAGS) --build-arg SECURITY_REFRESH=$(SECURITY_REFRESH) \
 		-t $(IMAGE) .
 
-smoke: ## run the built image hardened and convert one example
-	bash docker/smoke.sh $(IMAGE) $(ENGINE)
+smoke: ## run the built image hardened and offline, convert one example
+	bash docker/smoke.sh $(IMAGE) $(ENGINE) $(AI_TARGET)
 
 scan: ## scan the built image; fixable vulnerabilities fail
 	bash docker/scan.sh $(IMAGE) $(ENGINE)
