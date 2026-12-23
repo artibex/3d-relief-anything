@@ -14,7 +14,9 @@ sys.path.insert(0, str(Path(__file__).parent / "fakes"))
 
 from relief_anything.build import Backends  # noqa: E402 - after the path set-up
 
-FAKES = Backends(engine="fake_engine", export="fake_export")
+FAKES = Backends(
+    engine="fake_engine", export="fake_export", photo_ai="fake_photo_ai"
+)
 
 
 def draw_logo(size: int = 400) -> Image.Image:
@@ -132,5 +134,5 @@ def fault_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _no_fault(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start every test with a well-behaved fake engine and no RELIEF_* settings."""
     for name in list(os.environ):
-        if name.startswith(("FAKE_ENGINE_", "RELIEF_")):
+        if name.startswith(("FAKE_ENGINE_", "FAKE_PHOTO_AI_", "RELIEF_")):
             monkeypatch.delenv(name)

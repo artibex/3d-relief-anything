@@ -15,6 +15,7 @@ from relief_anything.web.jobs import JobManager
 # Data folder of uploads and jobs.
 from relief_anything.web.settings import Settings
 from relief_anything.web.storage import Storage
+from relief_anything.web.subjects import SubjectManager
 from relief_anything.web.warm import PreviewPool
 
 MEGABYTE = 1024 * 1024  # bytes per megabyte
@@ -31,6 +32,7 @@ class Services:
     # Build queue and warm preview workers.
     jobs: JobManager
     quick: PreviewPool
+    subjects: SubjectManager  # optional model runs, one at a time
 
     def cleanup(self) -> None:
         """Remove expired and surplus data.
@@ -41,7 +43,7 @@ class Services:
         self.storage.cleanup(
             self.settings.retention_hours * SECONDS_PER_HOUR,
             self.settings.data_max_mb * MEGABYTE,
-            self.jobs.active_folders(),
+            self.jobs.active_folders() | self.subjects.active_folders(),
         )
         self.jobs.forget_removed()
 

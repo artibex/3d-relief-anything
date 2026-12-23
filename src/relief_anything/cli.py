@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse  # command line options
 import logging  # server messages
 import sys  # exit status and error output
+import tempfile  # cut-out of one build
 from dataclasses import replace  # apply options to the settings
 from pathlib import Path  # files
 
@@ -125,7 +126,10 @@ def _add_build_options(parser: argparse.ArgumentParser) -> None:
     # How the image is read.
     parser.add_argument("--mode", choices=("auto", "flat", "photo"), default="auto")
     parser.add_argument(
-        "--background", choices=("auto", "keep", "remove"), default="auto"
+        "--background",
+        choices=("auto", "keep", "remove", "subject"),
+        default="auto",
+        help="subject: cut out the main subject (needs RELIEF_PHOTO_AI_MODEL)",
     )
     parser.add_argument(
         "--outline",
@@ -204,48 +208,12 @@ def serve(arguments: argparse.Namespace, backends) -> int:
     return 0
 
 
-def build(arguments: argparse.Namespace, backends) -> int:
-    """Convert one image into printable files.
-
-    Args:
-        arguments: Parsed options.
-        backends: Engine and export modules, or None for the real ones.
+def show_progress():
+    """Make a progress callback that prints each new line once.
 
     Returns:
-        Exit status 0.
-
-    Raises:
-        ReliefError: Expected failure.
+        Function of (fraction, step) that writes to stderr.
     """
-    from relief_anything.build import Backends, load_backend, run_build
-    from relief_anything.contracts import VARIANTS, AnalyzeOptions, ReliefRequest
-    from relief_anything.web.uploads import slug_of
-
-    # Tests pass their fakes here.
-    backends = backends or Backends()
-    palette = ()
-    # A wished colour count needs its own analysis; otherwise run_build does it.
-    if arguments.colours:
-        options = AnalyzeOptions(
-            arguments.colours, arguments.mode, arguments.background
-        )
-        engine = load_backend(backends.engine)
-        palette = engine.analyze_image(arguments.image, options).palette
-    # An empty palette tells run_build to suggest one.
-    request = ReliefRequest(
-        palette=palette,
-        printer_id=arguments.printer,
-        bed_mm=arguments.bed,
-        variants=tuple(dict.fromkeys(arguments.variant or VARIANTS)),
-        long_sides_mm=tuple(dict.fromkeys(arguments.size or [160.0])),
-        mode=arguments.mode,
-        background=arguments.background,
-        outline=arguments.outline,
-        margin_mm=arguments.margin,
-        frame_mm=arguments.frame,
-        texture_mm=arguments.texture,
-        relief_scale=arguments.relief,
-    )
     last_line = ""
 
     def show(fraction: float, step: str) -> None:
@@ -265,12 +233,121 @@ def build(arguments: argparse.Namespace, backends) -> int:
             print(line, file=sys.stderr)
             last_line = line
 
+    return show
+
+
+def cut_out_subject(image: Path, folder: Path, backends) -> Path:
+    """Cut out the subject of a photo for one build.
+
+    Args:
+        image: Photo of the user.
+        folder: Temporary folder for the cut-out.
+        backends: Engine, export and photo model modules.
+
+    Returns:
+        The cut-out, or the photo itself when there is nothing to cut out.
+
+    Raises:
+        ReliefError: ai_unavailable, not_enough_memory or a failed run.
+    """
+    from relief_anything.contracts import ReliefError
+    from relief_anything.photo_ai.isolated import run_cut_out
+    from relief_anything.web.settings import Settings
+
+    # The web package knows how to ask the model package.
+    from relief_anything.web.subjects import SubjectManager
+
+    # The same test of availability as the web interface.
+    settings = Settings.from_env()
+    if not SubjectManager(settings, backends).available():
+        raise ReliefError(
+            "ai_unavailable", "set RELIEF_PHOTO_AI_MODEL and install the photo-ai extra"
+        )
+    target = folder / "subject.png"
+    # In its own process, so a crash or an out-of-memory kill becomes a code.
+    warnings = run_cut_out(
+        image, target, settings=settings, backends=backends, on_progress=show_progress()
+    )
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    return target if target.is_file() else image
+
+
+def build(arguments: argparse.Namespace, backends) -> int:
+    """Convert one image into printable files.
+
+    Args:
+        arguments: Parsed options.
+        backends: Engine and export modules, or None for the real ones.
+
+    Returns:
+        Exit status 0.
+
+    Raises:
+        ReliefError: Expected failure.
+    """
+    from relief_anything.build import Backends
+
+    # Tests pass their fakes here.
+    backends = backends or Backends()
+    if arguments.background != "subject":
+        return build_files(arguments, backends, arguments.image)
+    with tempfile.TemporaryDirectory(prefix="relief-subject-") as folder:
+        source = cut_out_subject(arguments.image, Path(folder), backends)
+        # The engine reads the cut-out by its transparency.
+        arguments.background = "auto"
+        return build_files(arguments, backends, source)
+
+
+def build_files(arguments: argparse.Namespace, backends, image: Path) -> int:
+    """Analyse and build the image the engine shall read.
+
+    Args:
+        arguments: Parsed options.
+        backends: Engine and export modules.
+        image: File to convert.
+
+    Returns:
+        Exit status 0.
+
+    Raises:
+        ReliefError: Expected failure.
+    """
+    from relief_anything.build import load_backend, run_build
+    from relief_anything.contracts import VARIANTS, AnalyzeOptions, ReliefRequest
+    from relief_anything.web.uploads import slug_of
+
+    # An empty palette means: run_build suggests one itself.
+    palette = ()
+    # A wished colour count needs its own analysis; otherwise run_build does it.
+    if arguments.colours:
+        options = AnalyzeOptions(
+            arguments.colours, arguments.mode, arguments.background
+        )
+        engine = load_backend(backends.engine)
+        palette = engine.analyze_image(image, options).palette
+    # An empty palette tells run_build to suggest one.
+    request = ReliefRequest(
+        palette=palette,
+        printer_id=arguments.printer,
+        bed_mm=arguments.bed,
+        variants=tuple(dict.fromkeys(arguments.variant or VARIANTS)),
+        long_sides_mm=tuple(dict.fromkeys(arguments.size or [160.0])),
+        mode=arguments.mode,
+        background=arguments.background,
+        outline=arguments.outline,
+        margin_mm=arguments.margin,
+        frame_mm=arguments.frame,
+        texture_mm=arguments.texture,
+        relief_scale=arguments.relief,
+    )
     result = run_build(
-        arguments.image,
+        image,
         request,
+        # The files are named after the photo, not after its cut-out.
         slug_of(arguments.image.name),
         arguments.out,
-        show,
+        show_progress(),
         backends=backends,
     )
     for warning in result.warnings:

@@ -21,7 +21,7 @@ from starlette.exceptions import HTTPException  # 404 and friends
 
 from relief_anything.build import Backends, load_backend
 from relief_anything.contracts import ReliefError
-from relief_anything.web import routes_jobs, routes_uploads
+from relief_anything.web import routes_jobs, routes_subject, routes_uploads
 
 # Parts of the service that the factory connects.
 from relief_anything.web.errors import ApiError, error_response
@@ -32,6 +32,7 @@ from relief_anything.web.services import Services, services_of
 # Configuration and data folder.
 from relief_anything.web.settings import Settings
 from relief_anything.web.storage import Storage
+from relief_anything.web.subjects import SubjectManager
 from relief_anything.web.warm import PreviewPool
 
 LOG = logging.getLogger("relief_anything")  # server log
@@ -84,10 +85,12 @@ def config(request: Request) -> dict:
         request: Current request.
 
     Returns:
-        Upload, pixel and storage limits.
+        Upload, pixel and storage limits, and whether subjects can be cut out.
     """
-    settings = services_of(request).settings
+    services = services_of(request)
+    settings = services.settings
     return {
+        "photo_ai": services.subjects.available(),
         "max_upload_mb": settings.max_upload_mb,
         "max_pixels": settings.max_pixels,
         "retention_hours": settings.retention_hours,
@@ -206,6 +209,8 @@ async def _lifespan(app: FastAPI):
     """
     services: Services = app.state.services
     services.jobs.start()
+    services.subjects.start()
+    # Old uploads and results leave in the background.
     cleaner = asyncio.create_task(_clean_periodically(services))
     # Serve requests until the server stops.
     try:
@@ -216,6 +221,7 @@ async def _lifespan(app: FastAPI):
             # The cancelled cleanup task ends quietly.
             await cleaner
         await asyncio.to_thread(services.jobs.shutdown)
+        await asyncio.to_thread(services.subjects.shutdown)
         await asyncio.to_thread(services.quick.shutdown)
 
 
@@ -242,6 +248,7 @@ def create_app(
         storage,
         JobManager(settings, storage, backends),
         PreviewPool(settings),
+        SubjectManager(settings, backends),
     )
     app.add_middleware(GuardMiddleware, settings=settings)
     # Same JSON error shape for all routes.
@@ -249,6 +256,8 @@ def create_app(
     app.include_router(meta_router)
     app.include_router(routes_uploads.router)
     app.include_router(routes_jobs.router)
+    # The optional cut-out has routes of its own.
+    app.include_router(routes_subject.router)
     # Scripts, styles and the vendored library.
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

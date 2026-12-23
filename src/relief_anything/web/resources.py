@@ -83,14 +83,35 @@ def worker_count(configured: int, root: Path = CGROUP_ROOT) -> int:
     return min(configured, cores) if configured > 0 else cores
 
 
+def _droppable_cache_bytes(root: Path) -> int:
+    """Read how much page cache the control group can give back at once.
+
+    Args:
+        root: Mount point of the control group file system.
+
+    Returns:
+        Bytes of inactive file cache, 0 when unknown.
+    """
+    # Each line of the table is a name and a number of bytes.
+    for line in _read_text(root / "memory.stat").splitlines():
+        name, _, value = line.partition(" ")
+        if name == "inactive_file" and value.isdigit():
+            return int(value)
+    # cgroup v1 or a host without control groups has no such line.
+    return 0
+
+
 def available_memory_mb(
-    root: Path = CGROUP_ROOT, meminfo: Path = MEMINFO_PATH
+    root: Path = CGROUP_ROOT,
+    meminfo: Path = MEMINFO_PATH,
+    reclaim_cache: bool = False,
 ) -> int | None:
     """Estimate the memory that new processes may still take.
 
     Args:
         root: Mount point of the control group file system.
         meminfo: Kernel memory table.
+        reclaim_cache: Count unused file cache of the cgroup as free.
 
     Returns:
         Free megabytes (smaller of host and cgroup), None when unknown.
@@ -104,6 +125,8 @@ def available_memory_mb(
     limit = _read_text(root / "memory.max")
     used = _read_text(root / "memory.current")
     if limit.isdigit() and used.isdigit():
-        candidates.append(max(0, int(limit) - int(used)) // MEGABYTE)
+        # The kernel drops inactive file pages before it kills anything.
+        cache = _droppable_cache_bytes(root) if reclaim_cache else 0
+        candidates.append(max(0, int(limit) - int(used) + cache) // MEGABYTE)
     # The tighter of both figures counts.
     return min(candidates) if candidates else None

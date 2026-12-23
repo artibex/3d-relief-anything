@@ -32,10 +32,11 @@ WORKER_MEMORY_SHARE = 0.85  # of the build limit, the rest is for this process
 
 @dataclass(frozen=True)
 class Backends:
-    """Module names of the two packages the build calls."""
+    """Module names of the packages the service calls."""
 
     engine: str = "relief_anything.engine"
     export: str = "relief_anything.export"
+    photo_ai: str = "relief_anything.photo_ai"  # only used when a model is set
 
 
 @dataclass(frozen=True)

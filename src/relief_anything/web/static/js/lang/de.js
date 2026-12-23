@@ -203,4 +203,7 @@ export default {
   error_server_restarted: "Der Server wurde neu gestartet. Bitte noch einmal erzeugen.",
   error_job_not_finished: "Der Auftrag ist noch nicht fertig.",
   error_superseded: "Durch eine neuere Anfrage ersetzt.",
+  error_ai_unavailable: "Dieser Server kann Motive nicht freistellen.",
+  error_subject_not_ready: "Das Motiv ist noch nicht freigestellt.",
+  error_not_enough_memory: "Zu wenig Arbeitsspeicher zum Freistellen. Bitte später noch einmal.",
 };
