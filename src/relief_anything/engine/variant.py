@@ -8,7 +8,7 @@ from collections.abc import Callable  # progress callback type
 import numpy as np  # present classes
 
 from relief_anything.contracts import ReliefRequest, VariantModel
-from relief_anything.engine.levels import height_plan
+from relief_anything.engine.levels import Scheme, height_plan
 from relief_anything.engine.model import GeometryTask, build_plate
 
 # pool and thread caps
@@ -51,6 +51,53 @@ def collect_notes(job_notes: tuple, plates: list, dropped: bool) -> tuple:
     return tuple(dict.fromkeys(codes))
 
 
+def shared_plan(scheme: Scheme, plates: list, request: ReliefRequest,
+                variant: str) -> tuple:
+    """Height plan of all plates, used by the build and the 3D preview.
+
+    Args:
+        scheme: Colour scheme.
+        plates: PlateMaps list.
+        request: Build request.
+        variant: ``two``, ``swap`` or ``parts``.
+
+    Returns:
+        (present class ids, HeightPlan).
+    """
+    used = present_classes(plates)  # colours that are really printed
+    engraved = any(maps.engraved.any() for maps in plates)  # recess
+    layer = layer_height(request, variant)  # layer grid of the variant
+    return used, height_plan(scheme, used, engraved, request, layer)
+
+
+def layer_height(request: ReliefRequest, variant: str) -> float:
+    """Layer height the variant is printed with.
+
+    Args:
+        request: Build request.
+        variant: Variant id.
+
+    Returns:
+        Height in mm.
+    """
+    return request.parts_layer_mm if variant == "parts" else request.layer_mm
+
+
+def colour_dropped(scheme: Scheme, used: tuple, palette: tuple) -> bool:
+    """Whether a wanted colour is not printed at all.
+
+    Args:
+        scheme: Colour scheme.
+        used: Present class ids.
+        palette: PaletteColour tuple of the request.
+
+    Returns:
+        True when fewer classes are present than asked for.
+    """
+    wanted = set(scheme.class_of_colour[:len(palette)].tolist())  # classes
+    return len(used) < len(wanted)
+
+
 def build_variant(path, request: ReliefRequest, variant: str,
                   progress: Callable[[float, str], None],
                   workers: int = 1) -> VariantModel:
@@ -73,22 +120,19 @@ def build_variant(path, request: ReliefRequest, variant: str,
     progress(0.1, "classify")
     sizes = request.long_sides_mm  # one plate per size
     share = max(1, workers // len(sizes))  # cores inside one plate
-    layer = request.parts_layer_mm if variant == "parts" else request.layer_mm
     with worker_map(len(sizes), workers) as run:  # one process per plate
         plates = run(classify_plate, [
             PlateTask(job.study, job.shades, request, job.scheme, size,
                       workers=share) for size in sizes])
-        used = present_classes(plates)  # colours that are really printed
-        engraved = any(maps.engraved.any() for maps in plates)  # recess
-        plan = height_plan(job.scheme, used, engraved, request, layer)
+        used, plan = shared_plan(job.scheme, plates, request, variant)
         progress(0.45, "model")  # geometry is the long part
         models = run(build_plate, [
             GeometryTask(maps, plan, variant, request.texture_mm, share)
             for maps in plates])
     progress(1.0, "done")
-    dropped = len(used) < len(set(job.scheme.class_of_colour[
-        :len(request.palette)].tolist()))  # fewer colours than asked
+    dropped = colour_dropped(job.scheme, used, request.palette)
     return VariantModel(
         variant, plan.filaments, tuple(models), request.first_layer_mm,
-        layer, () if variant == "parts" else plan.colour_changes,
+        layer_height(request, variant),
+        () if variant == "parts" else plan.colour_changes,
         collect_notes(job.scheme.notes, plates, dropped))

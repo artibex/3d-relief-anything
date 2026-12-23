@@ -12,11 +12,16 @@ MAX_INPUT_PIXELS = 40_000_000  # decompression bomb guard
 MIN_INPUT_PX = 16  # shorter sides hold no printable motif
 SVG_RASTER_PX = 3000  # long side of a rasterised SVG
 
+# --- cache of repeated work (per process) --------------------------------
+CACHE_MAX_BYTES = 192 * 1024 * 1024  # arrays of all entries together
+CACHE_MAX_ENTRIES = 32  # uploads, studies and reduced plate maps
+
 # --- working resolution ---------------------------------------------------
 WORK_PITCH_MM = 0.1  # coarsest pixel pitch of the classification
 MAX_WORK_PX = 3000  # long side limit of the working image
 ANALYSIS_PX = 1000  # long side used to find the palette
 PREVIEW_MAX_PX = 1200  # long side limit of the preview PNG
+SURFACE_CLASSIFY_PX = 700  # classification of the live 3D view
 LOW_RESOLUTION_PITCH_MM = 0.25  # coarser source pixels raise a warning
 LOW_RESOLUTION_PX = 500  # analysis warns below this long side
 UPSCALE_SMOOTHING_FROM = 1.5  # smooth class borders above this factor

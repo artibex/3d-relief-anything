@@ -57,6 +57,22 @@ def level_map(maps: PlateMaps, plan: HeightPlan) -> np.ndarray:
     return levels
 
 
+def shaded_area(maps: PlateMaps, levels: np.ndarray,
+                plan: HeightPlan) -> tuple:
+    """Pixels that carry the texture and their relative height.
+
+    Args:
+        maps: Plate maps.
+        levels: Level map.
+        plan: Height plan.
+
+    Returns:
+        (height map 0..1, or None for an even colour; bool area).
+    """
+    area = maps.textured & (levels == plan.top_level)  # top only
+    return shading_height_map(maps.lightness, area), area
+
+
 def skin_grid(task: GeometryTask, levels: np.ndarray,
               origin: np.ndarray) -> TextureGrid | None:
     """Height field of the texture, if the top colour is shaded.
@@ -72,8 +88,7 @@ def skin_grid(task: GeometryTask, levels: np.ndarray,
     if task.texture_mm <= settings.TEXTURE_MIN_MM:  # switched off
         return None
     maps = task.maps  # 2D description
-    area = maps.textured & (levels == task.plan.top_level)  # top only
-    height_map = shading_height_map(maps.lightness, area)  # 0..1 or None
+    height_map, area = shaded_area(maps, levels, task.plan)
     if height_map is None:  # evenly coloured: stays flat
         return None
     return texture_grid(height_map, area, maps.px_mm, maps.long_side_mm,
