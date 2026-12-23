@@ -4,7 +4,9 @@ import { t } from "./i18n.js";
 import { createSlider } from "./slider.js";
 // Height in mm comes from the model on screen.
 import { currentSurface, scaleForHeight, totalHeight, variantLabel } from "./stage.js";
+import { renderSubject } from "./subject.js";
 import {
+  // Bounds, defaults and the chosen values.
   bedSize, DEFAULTS, MAX_COLOURS, MIN_COLOURS, model, VARIANTS,
 // The same fields that the request carries.
 } from "./state.js";
@@ -210,6 +212,8 @@ export function refreshControls() {
     // Names the numbers that do not match.
     size: model.values.size_mm, width: bedSize()[0], depth: bedSize()[1],
   });
+  // Button, text and background list follow the chosen background.
+  renderSubject();
 }
 
 // The controls of the page itself report through the same function.

@@ -174,6 +174,11 @@ class SubjectManager:
             ApiError: queue_full.
         """
         with self.changed:
+            stale = self.runs.get(upload_id)
+        # A run that is just being cancelled must end before a new one starts.
+        if stale is not None and stale.cancel_requested.is_set():
+            stale.finished.wait(CANCEL_WAIT_SECONDS)
+        with self.changed:
             status = self.status(upload_id, folder)
             # Finished and active runs are never repeated.
             if status["state"] == "done" or upload_id in self.runs:

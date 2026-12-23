@@ -229,6 +229,13 @@ footer { margin-top: 1rem; }
 .view-buttons button { padding-inline: 0.55rem; }
 .view-buttons .sign { font-size: 1.15rem; }
 
+/* Button and text of the cut-out share one place each, so nothing jumps. */
+.subject-box { margin: 0.25rem 0 0.75rem; }
+.stacked { display: grid; }
+.stacked > * { grid-area: 1 / 1; }
+.stacked > button { width: 100%; }
+.off { visibility: hidden; }
+
 .colours { margin-top: 0.25rem; }
 .colour-list { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0; margin: 0; list-style: none; }
 .colour-list li { display: flex; }

@@ -8,6 +8,7 @@ import { closeColour, onPaletteChange, renderPalette } from "./palette.js";
 import { forgetResult, renderResult, setUpResult } from "./result.js";
 // The model and its view switch.
 import * as stage from "./stage.js";
+import { closeSubject, openSubject, setSubjectAvailable, setUpSubject } from "./subject.js";
 // Colour row below the preview switch.
 import {
   canUndo, currentPrinter, DEFAULTS, model, rememberPrinter, remember, resetHistory, undo,
@@ -176,6 +177,8 @@ async function openWorkspace(uploaded, file) {
   stage.clearStage();
   // From now on the controls have something to change.
   model.upload = uploaded;
+  // A run for the previous picture ends; drawings get no button.
+  openSubject(uploaded, file);
   showScreen(true);
   await stage.prepareViewer();
   // The before picture is the local file; the server never returns it.
@@ -240,6 +243,8 @@ function newImage() {
   analysisController?.abort();
   forgetResult();
   stage.clearStage();
+  // A model run for this picture is of no use any more.
+  closeSubject();
   // Nothing can change until the next upload.
   model.upload = null;
   // Choosing the same file again must fire the event.
@@ -316,9 +321,11 @@ function setUpKeys() {
 function writeLimits() {
   if (!config) return;
   byId("upload-limits").textContent = t("upload_limits", { mb: config.max_upload_mb });
+  // "Runs without AI" would not be true where the subject can be cut out.
+  const retention = config.photo_ai ? "retention_local_ai" : "retention";
   // Start screen and control column both tell it.
   document.querySelectorAll(".retention").forEach((node) => {
-    node.textContent = t("retention", { hours: config.retention_hours });
+    node.textContent = t(retention, { hours: config.retention_hours });
   });
 }
 
@@ -351,6 +358,8 @@ function connectModules() {
   setUpControls();
   setUpResult();
   setUpImageInput();
+  // The cut-out changes the background like the list under "more" does.
+  setUpSubject((background) => change("background", background, true));
   // Undo key and covered controls.
   setUpKeys();
   // Back to the start screen.
@@ -374,6 +383,8 @@ async function start() {
   try {
     // Upload limit and storage time.
     config = await api.getConfig();
+    // Without the model the page shows nothing about it.
+    setSubjectAvailable(config.photo_ai);
     // The upload limit is shown before anything is chosen.
     writeLimits();
     model.printers = (await api.getPrinters()).printers;
