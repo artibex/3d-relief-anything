@@ -36,6 +36,10 @@ class Settings:
     preview_queue: int = 8
     preview_timeout_s: int = 60
     preview_memory_mb: int = 1536
+    # Optional cut-out of photo subjects; an empty model path switches it off.
+    photo_ai_model: str = ""
+    photo_ai_memory_mb: int = 7500  # free memory one model run needs
+    photo_ai_timeout_s: int = 300
     # Housekeeping, rate limit and reverse proxy.
     retention_hours: int = 24
     data_max_mb: int = 2048

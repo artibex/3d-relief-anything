@@ -110,6 +110,9 @@ Environment variables; with compose put them into a `.env` file next to
 | `RELIEF_PREVIEW_QUEUE` | `8` | previews waiting |
 | `RELIEF_PREVIEW_TIMEOUT_S` | `60` | longest preview |
 | `RELIEF_PREVIEW_MEMORY_MB` | `1536` | memory of one preview |
+| `RELIEF_PHOTO_AI_MODEL` | empty (photo AI image: set) | model file for "Cut out subject"; empty switches the feature off |
+| `RELIEF_PHOTO_AI_MEMORY_MB` | `7500` | free memory needed to start a cut-out, and its limit |
+| `RELIEF_PHOTO_AI_TIMEOUT_S` | `300` | longest cut-out |
 | `RELIEF_RETENTION_HOURS` | `24` | uploads and results are deleted after this |
 | `RELIEF_DATA_MAX_MB` | `2048` | size of the data folder; the oldest go first |
 | `RELIEF_CLEANUP_INTERVAL_S` | `300` | how often old data is removed |
