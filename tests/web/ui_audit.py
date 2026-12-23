@@ -4,6 +4,20 @@ Usage: imported by ``ui_check.py``; the JavaScript runs inside the page.
 """
 from __future__ import annotations
 
+MAX_TABS = 120  # keyboard walk before giving up
+GPU = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+# The model is current and more answers than n have arrived.
+SETTLED = """n => { const box = document.getElementById('canvas-box');
+  return box.dataset.busy === 'false' && Number(box.dataset.surfaces) > n }"""
+# Viewport, device scale and colour scheme of every pass.
+VIEWS = {
+    "desktop-dark": ((1280, 900), 1, "dark"),
+    "desktop-light": ((1280, 900), 1, "light"),
+    "phone-dark": ((390, 844), 2, "dark"),
+    # 200 % browser zoom halves the CSS pixels of a 1280 x 900 window.
+    "zoom200-light": ((640, 450), 2, "light"),
+}
+
 # Lists every visible text with its contrast and size, and targets that are too small.
 AUDIT = """() => {
   const channels = (colour) => (colour.match(/[\\d.]+/g) || []).map(Number);

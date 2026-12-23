@@ -2,8 +2,9 @@
 
 Usage: pass ``Backends(..., photo_ai="fake_photo_ai")`` and set the model path to
 any existing file. FAKE_PHOTO_AI_FAULT (crash, kill, memory, hang, no_subject,
-error, bug) chooses a fault, FAKE_PHOTO_AI_DELAY makes a run slow, and every
-run leaves ``cutout-<pid>`` in FAKE_ENGINE_PID_DIR. Needs no model runtime.
+error, bug) or the text of FAKE_PHOTO_AI_FAULT_FILE chooses a fault,
+FAKE_PHOTO_AI_DELAY makes a run slow, and every run leaves ``cutout-<pid>`` in
+FAKE_ENGINE_PID_DIR. Needs no model runtime.
 """
 from __future__ import annotations
 
@@ -89,6 +90,10 @@ def cut_out(
     progress(0.15, "subject_model")
     time.sleep(float(os.environ.get("FAKE_PHOTO_AI_DELAY", "0")))
     fault = os.environ.get("FAKE_PHOTO_AI_FAULT", "")
+    # A running server keeps its environment, so the browser check uses a file.
+    switch = Path(os.environ.get("FAKE_PHOTO_AI_FAULT_FILE", "/nonexistent"))
+    if switch.is_file():
+        fault = switch.read_text().strip()
     # Faults strike after the progress, like a failing model.
     _fault(fault)
     if fault == "no_subject":

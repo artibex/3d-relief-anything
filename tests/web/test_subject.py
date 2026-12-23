@@ -275,6 +275,20 @@ def test_cancel_and_delete_end_the_process(ai_client, pid_dir, monkeypatch, way)
     assert not is_alive(recorded_pids(pid_dir, "cutout")[0])
 
 
+def test_asking_again_during_a_cancel_starts_anew(ai_client, monkeypatch, pid_dir):
+    """A quick second click must not get the run that is being stopped."""
+    monkeypatch.setenv("FAKE_PHOTO_AI_DELAY", "2")
+    uploaded = upload_photo(ai_client)
+    path = f"/api/uploads/{uploaded['id']}/subject"
+    # Starts the run that the next call hits mid-cancel.
+    ai_client.post(path)
+    wait_until(lambda: recorded_pids(pid_dir, "cutout"))
+    # The cancel has been asked for but has not finished yet.
+    ai_client.app.state.services.subjects.runs[uploaded["id"]].cancel_requested.set()
+    assert cut_out(ai_client, uploaded["id"])["state"] == "done"
+    assert len(recorded_pids(pid_dir, "cutout")) == 2
+
+
 def test_shutdown_ends_the_process(tmp_path, model_file, pid_dir, monkeypatch):
     """A stopping server leaves no model process behind."""
     monkeypatch.setenv("FAKE_PHOTO_AI_FAULT", "hang")

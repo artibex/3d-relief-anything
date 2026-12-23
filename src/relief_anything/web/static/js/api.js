@@ -38,6 +38,21 @@ const json = (body, extra = {}) => ({
   ...extra,
 });
 
+// The cut-out of the main subject: start it, ask for it, stop it.
+export async function startSubject(uploadId) {
+  return (await request(`api/uploads/${uploadId}/subject`, { method: "POST" })).json();
+}
+
+export const subjectStatus = async (uploadId) =>
+  // Polled while the model runs.
+  (await request(`api/uploads/${uploadId}/subject`)).json();
+
+// The server answers after the model process is gone.
+export async function cancelSubject(uploadId) {
+  const call = { method: "POST" };
+  return (await request(`api/uploads/${uploadId}/subject/cancel`, call)).json();
+}
+
 // Limits and printer list for the first screen.
 export const getConfig = async () => (await request("api/config")).json();
 export const getPrinters = async () => (await request("api/printers")).json();
