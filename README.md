@@ -30,7 +30,9 @@ Add `PHOTO_AI=1` to any of these for the image with [photo AI](#photo-ai-optiona
 `make up ENGINE=docker` or `make up ENGINE="sudo docker"`. For podman it starts
 the user's podman socket if needed, because compose requires it.
 
-Then: **1.** choose an image, **2.** check colours and size, **3.** download.
+Then choose an image or an example: the 3D model appears at once. Adjust size,
+number of colours, height, border and frame with the sliders and press *Make
+print files*; all three variants are built.
 The page is in German and English, can be used by keyboard with large type and
 high contrast, and follows the dark or light setting of your system.
 

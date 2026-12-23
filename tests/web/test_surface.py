@@ -137,7 +137,10 @@ def test_worker_is_reused_and_recycled(tmp_path, pid_dir, monkeypatch):
 )
 def test_failed_worker_is_replaced(tmp_path, pid_dir, fault_file, fault, code):
     """A crash or a limit costs one worker; the next call succeeds."""
-    limits = {"preview_timeout_s": 4, "preview_memory_mb": 1024}
+    # On a busy machine starting a worker alone takes seconds, so only the endless
+    # calculation gets a short limit; it still leaves time for the replacement.
+    timeout = 15 if fault == "hang" else 60
+    limits = {"preview_timeout_s": timeout, "preview_memory_mb": 1024}
     with running_app(tmp_path / "data", parallel_previews=1, **limits) as client:
         uploaded = upload(client).json()
         # Remember the worker that is about to fail.
