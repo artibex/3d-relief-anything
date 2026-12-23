@@ -22,7 +22,9 @@ VARIANTS: tuple[VariantId, ...] = ("two", "swap", "parts")
 # "flat" suits logos and arms, "photo" reduces noise before splitting.
 ImageMode = Literal["auto", "flat", "photo"]
 # "auto" removes a uniform border colour or uses the alpha channel.
-BackgroundMode = Literal["auto", "keep", "remove"]
+# "subject" cuts out the main subject with the optional photo model; the
+# caller resolves it to a cut-out image before the engine is called.
+BackgroundMode = Literal["auto", "keep", "remove", "subject"]
 # "motif" follows the silhouette, the others are backing plates.
 OutlineShape = Literal["motif", "rectangle", "rounded", "circle"]
 # Side of the two-colour version that a palette colour belongs to.

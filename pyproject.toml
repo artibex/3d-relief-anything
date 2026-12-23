@@ -19,6 +19,10 @@ dependencies = [
     "uvicorn",
 ]
 
+[project.optional-dependencies]
+# Runtime of the ready-made model that cuts out the subject of a photo.
+photo-ai = ["onnxruntime"]
+
 [project.scripts]
 relief-anything = "relief_anything.cli:main"
 
