@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" width="600" height="400">
+  <!-- Invented workshop sign: a coffee cup on a rounded plate. -->
+  <rect x="10" y="10" width="580" height="380" rx="50" fill="#0f5132"/>
+  <rect x="35" y="35" width="530" height="330" rx="32" fill="none" stroke="#ffffff" stroke-width="18"/>
+  <path d="M170 160h190v80c0 52-42 90-95 90s-95-38-95-90z" fill="#ffffff"/>
+  <path d="M360 175h25a50 50 0 0 1 0 100h-34v-28h30a22 22 0 0 0 0-44h-21z" fill="#ffffff"/>
+  <!-- Three lines of steam. -->
+  <g fill="none" stroke="#ffd23f" stroke-width="18" stroke-linecap="round">
+    <path d="M215 135c-22-22 18-38-4-64"/>
+    <path d="M265 135c-22-22 18-38-4-64"/>
+    <path d="M315 135c-22-22 18-38-4-64"/>
+  </g>
+  <rect x="420" y="100" width="90" height="26" rx="13" fill="#ffd23f"/>
+  <rect x="420" y="150" width="90" height="26" rx="13" fill="#ffd23f"/>
+</svg>

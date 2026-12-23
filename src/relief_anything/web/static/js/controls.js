@@ -1,0 +1,186 @@
+// The controls beside the model: sliders, shape, printer and everything under "more".
+import { byId, choice, element } from "./dom.js";
+import { t } from "./i18n.js";
+import { createSlider } from "./slider.js";
+import { currentSurface, scaleForHeight, totalHeight, variantLabel } from "./stage.js";
+import {
+  bedSize, DEFAULTS, MAX_COLOURS, MIN_COLOURS, model, VARIANTS,
+} from "./state.js";
+
+const OUTLINES = ["motif", "rectangle", "rounded", "circle"];
+const EXTRA_SIZES = [80, 120, 160, 200, 250];
+const SMALLEST_SIZE = 20;
+// field, id, min, max, step of the plain millimetre sliders.
+const MAIN_SLIDERS = [
+  ["margin_mm", "margin", 0, 30, 0.5],
+  ["frame_mm", "frame", 0, 20, 0.5],
+];
+const MORE_SLIDERS = [
+  ["texture_mm", "texture", 0, 1.5, 0.05],
+  ["base_mm", "base-height", 0.6, 10, 0.1],
+  ["min_feature_mm", "min-feature", 0.2, 3, 0.05],
+  ["first_layer_mm", "first-layer", 0.08, 0.6, 0.02],
+  ["layer_mm", "layer", 0.04, 0.4, 0.02],
+  ["parts_layer_mm", "parts-layer", 0.04, 0.4, 0.02],
+];
+const BED_SLIDERS = [["bed_width", "bed-width"], ["bed_depth", "bed-depth"]];
+
+let change = () => {}; // (field, value, done)
+let sliders = {};
+
+export const onControlChange = (callback) => { change = callback; };
+
+// A slider bound to one field of the values.
+function fieldSlider(field, spec) {
+  const slider = createSlider({
+    label: t(`field_${field}`),
+    unit: "mm",
+    spokenUnit: t("millimetres"),
+    fallback: DEFAULTS[field],
+    get: () => model.values[field],
+    set: (value, done) => change(field, value, done),
+    ...spec,
+  });
+  sliders[field] = slider;
+  return slider.node;
+}
+
+const plainSliders = (table) =>
+  table.map(([field, id, min, max, step]) => fieldSlider(field, { id, min, max, step }));
+
+const largestSize = () => Math.floor(Math.max(...bedSize()));
+
+// Height is stored as a factor but read and typed in millimetres.
+function heightSlider() {
+  return fieldSlider("relief_scale", {
+    id: "height", min: 1, max: 3, step: 0.1, digits: 1,
+    shown: (scale) => totalHeight(scale),
+    fromShown: (height) => scaleForHeight(height),
+  });
+}
+
+// The colour count may also be left to the engine.
+function colourSlider() {
+  // "Auto" takes the place of the reset button.
+  const auto = element("button", {
+    type: "button", id: "colour-auto", "aria-pressed": String(!model.values.colours),
+    "aria-label": t("colours_auto"), text: t("auto"),
+    onclick: () => change("colours", 0, true),
+  });
+  const node = fieldSlider("colours", {
+    id: "colour-count", min: MIN_COLOURS, max: MAX_COLOURS, step: 1,
+    unit: "", spokenUnit: t("colours_unit"), fallback: undefined, aside: auto,
+    get: () => model.values.colours || model.palette.length,
+  });
+  node.append(element("p", { id: "colour-note", className: "note", hidden: "" }));
+  return node;
+}
+
+function renderOutlines() {
+  byId("outlines").replaceChildren(...OUTLINES.map((outline) =>
+    choice("radio", "outline", outline, model.values.outline === outline,
+      t(`outline_${outline}`), () => change("outline", outline, true))));
+}
+
+// Grouped by vendor, the own bed comes without a group.
+function renderPrinters() {
+  const groups = new Map();
+  model.printers.forEach((printer) => {
+    const custom = printer.printer_id === "custom";
+    const label = custom ? t("printer_custom") : `${printer.vendor} ${printer.name}`;
+    const size = custom ? "" : ` (${printer.bed_mm[0]} × ${printer.bed_mm[1]} mm)`;
+    const option = element("option", { value: printer.printer_id, text: label + size });
+    // An empty vendor marks the custom entry.
+    const vendor = custom ? "" : printer.vendor;
+    if (!groups.has(vendor)) groups.set(vendor, []);
+    groups.get(vendor).push(option);
+  });
+  byId("printer").replaceChildren(...[...groups].flatMap(([vendor, options]) =>
+    vendor ? [element("optgroup", { label: vendor }, ...options)] : options));
+}
+
+// Image type and background are read by the colour analysis.
+function renderImageChoices() {
+  const select = (id, field, keys) => {
+    const options = keys.map(([value, key]) => element("option", { value, text: t(key) }));
+    byId(id).replaceChildren(...options);
+    byId(id).value = model.values[field];
+  };
+  select("image-mode", "mode",
+    [["auto", "automatic"], ["flat", "mode_flat"], ["photo", "mode_photo"]]);
+  select("background", "background",
+    [["auto", "automatic"], ["keep", "background_keep"], ["remove", "background_remove"]]);
+}
+
+// Tick boxes that only matter for the build.
+function renderBuildChoices() {
+  const toggled = (list, value, on) =>
+    (on ? [...list, value] : list.filter((entry) => entry !== value));
+  byId("extra-sizes").replaceChildren(...EXTRA_SIZES.map((size) =>
+    choice("checkbox", "size", size, model.values.extra_sizes.includes(size), `${size} mm`,
+      (input) => change("extra_sizes",
+        toggled(model.values.extra_sizes, size, input.checked), true))));
+  byId("build-variants").replaceChildren(...VARIANTS.map((variant) =>
+    choice("checkbox", "build", variant, model.values.variants.includes(variant),
+      variantLabel(variant),
+      (input) => change("variants",
+        toggled(model.values.variants, variant, input.checked), true))));
+}
+
+// Create every control again, for a new language or a restored state.
+export function renderControls() {
+  sliders = {};
+  byId("sliders-main").replaceChildren(
+    fieldSlider("size_mm", { id: "size", min: SMALLEST_SIZE, max: largestSize(), step: 1 }),
+    colourSlider(), heightSlider(), ...plainSliders(MAIN_SLIDERS));
+  byId("sliders-more").replaceChildren(...plainSliders(MORE_SLIDERS));
+  byId("custom-bed").replaceChildren(...BED_SLIDERS.map(([field, id]) =>
+    fieldSlider(field, { id, min: 50, max: 2000, step: 1 })));
+  renderOutlines();
+  renderPrinters();
+  renderImageChoices();
+  renderBuildChoices();
+  refreshControls();
+}
+
+// Update values and bounds without replacing elements, so dragging goes on.
+export function refreshControls() {
+  const printer = byId("printer");
+  if (model.printers.some((entry) => entry.printer_id === model.values.printer_id)) {
+    printer.value = model.values.printer_id;
+  }
+  byId("custom-bed").hidden = model.values.printer_id !== "custom";
+  Object.entries(sliders).forEach(([field, slider]) => {
+    slider.refresh(field === "size_mm" ? { max: largestSize() } : {});
+  });
+  // Without a model the height in mm is unknown.
+  const height = sliders.relief_scale;
+  height?.node.querySelectorAll("input, button").forEach((part) => {
+    if (!currentSurface()) part.disabled = true;
+    else if (!part.id.endsWith("reset")) part.disabled = false;
+  });
+  byId("colour-auto")?.setAttribute("aria-pressed", String(!model.values.colours));
+  const note = byId("colour-note");
+  // The image may hold fewer colours than asked for.
+  const fewer = model.values.colours > model.palette.length && model.palette.length > 0;
+  if (note) {
+    note.hidden = !fewer;
+    note.textContent = fewer ? t("fewer_colours", { count: model.palette.length }) : "";
+  }
+  byId("size-warning").hidden = model.values.size_mm <= Math.max(...bedSize());
+  byId("size-warning").textContent = t("bed_warning", {
+    size: model.values.size_mm, width: bedSize()[0], depth: bedSize()[1],
+  });
+}
+
+// The controls of the page itself report through the same function.
+export function setUpControls() {
+  byId("printer").addEventListener("change", (event) => {
+    change("printer_id", event.target.value, true);
+    // The bed of an own printer is entered under "more".
+    if (event.target.value === "custom") byId("more").open = true;
+  });
+  [["image-mode", "mode"], ["background", "background"]].forEach(([id, field]) => {
+    byId(id).addEventListener("change", (event) => change(field, event.target.value, true));
+  });
+}

@@ -1,144 +1,193 @@
-// Step 3: progress of the build and the download list.
-import { jobStatus } from "./api.js";
-import { announce, byId, element, fileSize, showError, showWarnings } from "./dom.js";
+// Building: progress in the action bar, then the download area above the controls.
+import * as api from "./api.js";
+import { announce, byId, clearError, element, fileSize, showError, showWarnings } from "./dom.js";
 import { codeText, hasText, t } from "./i18n.js";
-// Order and names of the variants.
-import { VARIANTS, variantLabel } from "./settings.js";
+import { variantLabel } from "./stage.js";
+import { currentPrinter, model, reliefRequest, VARIANTS } from "./state.js";
 
 const POLL_MS = 1000;
 const ANNOUNCE_STEP = 25; // percent between spoken progress messages
+// The best file for a slicer comes first.
+const KIND_ORDER = ["bambu_3mf", "prusa_3mf", "generic_3mf", "stl_zip"];
 let timer = 0;
 let job = null;
+let built = ""; // request of the job, to notice later changes
 let announced = -1;
-// Called once with the finished job.
-let onFinished = () => {};
 
-export const currentJob = () => job;
+const fingerprint = () => JSON.stringify(reliefRequest({ forBuild: true }));
+const isRunning = () => job?.state === "queued" || job?.state === "running";
 
 // "swap:classify" reads as "X colours – few changes: assigning colours".
 function stepText(step) {
   const [first, second] = step.split(":");
   const inner = second ?? first;
-  // Engine steps without a text are shown as their key.
   const name = hasText(`step_${inner}`) ? t(`step_${inner}`) : inner;
   if (second) return `${variantLabel(first)}: ${name}`;
   return name || t("step_waiting");
 }
 
-// Bar, text and spoken message.
-function showProgress(status) {
-  // The server reports a fraction.
-  const percent = Math.round(status.progress * 100);
+function showProgress() {
+  const percent = Math.round(job.progress * 100);
   byId("progress").value = percent;
-  const text = status.state === "queued"
-    // A waiting job tells its place.
-    ? t("queued", { position: status.queue_position })
-    // While running the step tells what happens.
-    : t("progress", { percent, step: stepText(status.step) });
+  const text = job.state === "queued"
+    ? t("queued", { position: job.queue_position })
+    : t("progress", { percent, step: stepText(job.step) });
   byId("progress-text").textContent = text;
   // Speaking every second would drown everything else.
-  const bucket = status.state === "queued" ? -1 : Math.floor(percent / ANNOUNCE_STEP);
+  const bucket = job.state === "queued" ? -1 : Math.floor(percent / ANNOUNCE_STEP);
   if (bucket !== announced) {
     announced = bucket;
-    // Polite live region, no interruption.
     announce(text);
   }
 }
 
+const kindName = (kind) => (hasText(`kind_${kind}`) ? t(`kind_${kind}`) : t("kind_other"));
+// Files are addressed by position, never by name.
+const fileUrl = (index) => `api/jobs/${job.job_id}/files/${index}`;
+
 function fileLink(entry, index) {
-  const kind = hasText(`kind_${entry.kind}`) ? t(`kind_${entry.kind}`) : t("kind_other");
-  // Kind, name and size in the link text.
-  const text = t("download_file", { kind, name: entry.name, size: fileSize(entry.size) });
-  // Files are addressed by position, never by name.
-  const link = element("a", { href: `api/jobs/${job.job_id}/files/${index}`,
-    className: "button", download: "", text });
+  const text = t("download_file",
+    { kind: kindName(entry.kind), name: entry.name, size: fileSize(entry.size) });
+  const link = element("a", { href: fileUrl(index), className: "button", download: "", text });
   return element("li", {}, link);
 }
 
-// Rebuilt on every language change.
+// The one file most people want: their printer and the method on screen.
+function recommendedFile() {
+  const rank = (kind) => (KIND_ORDER.indexOf(kind) + 1) || KIND_ORDER.length + 1;
+  const found = job.files.map((entry, index) => ({ ...entry, index }));
+  const ofView = found.filter((entry) => entry.variant === model.view);
+  return (ofView.length ? ofView : found).sort((a, b) => rank(a.kind) - rank(b.kind))[0];
+}
+
+function renderRecommended() {
+  const entry = recommendedFile();
+  const link = byId("download-best");
+  link.hidden = !entry;
+  if (!entry) return;
+  const printer = currentPrinter();
+  const name = !printer || printer.printer_id === "custom"
+    ? t("printer_custom") : `${printer.vendor} ${printer.name}`;
+  link.href = fileUrl(entry.index);
+  byId("best-title").textContent = t("download_best", { printer: name });
+  byId("best-detail").textContent =
+    `${variantLabel(entry.variant)} · ${kindName(entry.kind)} · ${fileSize(entry.size)}`;
+}
+
 function renderFiles() {
-  // One group per variant, in the fixed order.
   const groups = VARIANTS.map((variant) => {
     const links = job.files
       .map((entry, index) => (entry.variant === variant ? fileLink(entry, index) : null))
-      // Drop the other variants.
       .filter(Boolean);
-    // Variants that were not built get no heading.
     if (!links.length) return null;
-    return element("div", {}, element("h3", { text: variantLabel(variant) }),
+    return element("div", {}, element("h4", { text: variantLabel(variant) }),
       element("ul", { className: "file-list" }, ...links));
   });
-  // Replaces the list of the previous job.
   byId("file-groups").replaceChildren(...groups.filter(Boolean));
-  // The archive holds all files.
   byId("download-all").href = `api/jobs/${job.job_id}/archive`;
   showWarnings(byId("result-warnings"), job.warnings);
 }
 
-// Also used after a change of language.
-export function renderJob() {
-  if (!job) return;
-  const done = job.state === "done";
-  // Downloads exist only for a finished job.
-  byId("result-box").hidden = !done;
-  byId("progress-box").hidden = done || job.state === "failed" || job.state === "cancelled";
-  if (done) renderFiles();
-  // Running, waiting or stopped.
-  else showProgress(job);
+// Also marks old files after a change and follows view and language.
+export function renderResult() {
+  const done = job?.state === "done";
+  byId("result").hidden = !done;
+  byId("progress-box").hidden = !isRunning();
+  byId("start-build").hidden = isRunning();
+  const outdated = done && built !== fingerprint();
+  byId("result-outdated").hidden = !outdated;
+  byId("start-build").textContent = t(outdated ? "start_again" : "start_build");
+  if (isRunning()) showProgress();
+  if (!done) return;
+  renderFiles();
+  renderRecommended();
+}
+
+function finish() {
+  renderResult();
+  if (job.state === "done") {
+    announce(t("build_done", { count: job.files.length }));
+    // Bring the download area into view and to the keyboard.
+    byId("result").scrollIntoView({ block: "start" });
+    byId("result-heading").focus({ preventScroll: true });
+    return;
+  }
+  if (job.state === "failed") showError(codeText("error", job.error));
+  else announce(t("build_cancelled"));
+  byId("start-build").focus();
 }
 
 // One request at a time; the next is scheduled after the answer.
 async function poll() {
   const jobId = job.job_id;
   try {
-    // Small JSON record.
-    const status = await jobStatus(jobId);
+    const status = await api.jobStatus(jobId);
     // A newer job may have replaced this one while waiting.
     if (job?.job_id !== jobId) return;
     job = status;
   } catch (error) {
-    // The user may have left this job meanwhile.
     if (job?.job_id !== jobId) return;
     showError(error);
     // Short outages and rate limits pass; a lost job does not come back.
-    if (error.code !== "not_found") timer = setTimeout(poll, (error.retryAfter || 3) * 1000);
+    if (error.code === "not_found") forgetResult();
+    else timer = setTimeout(poll, (error.retryAfter || 3) * 1000);
     return;
   }
-  renderJob();
-  // Keep asking while the job is alive.
-  if (job.state === "queued" || job.state === "running") {
+  if (isRunning()) {
+    renderResult();
     timer = setTimeout(poll, POLL_MS);
     return;
   }
-  // The three ways a job can end.
-  if (job.state === "done") {
-    // The count helps to judge how much to expect.
-    announce(t("build_done", { count: job.files.length }));
-    onFinished(job);
-  } else if (job.state === "failed") {
-    // The code explains the failure.
-    showError(codeText("error", job.error));
-  // Only a cancelled job remains.
-  } else {
-    announce(t("build_cancelled"));
+  finish();
+}
+
+async function startBuild() {
+  clearError();
+  const request = reliefRequest({ forBuild: true });
+  if (!request.variants.length) {
+    showError(t("missing_choice"));
+    return;
+  }
+  // A second click must not queue a second job.
+  byId("start-build").disabled = true;
+  try {
+    const started = await api.startJob(model.upload.id, request);
+    forgetResult();
+    job = started;
+    built = fingerprint();
+    announced = -2;
+    renderResult();
+    // The button is gone, so the focus moves to what replaced it.
+    byId("cancel-build").focus();
+    poll();
+  } catch (error) {
+    showError(error);
+  } finally {
+    byId("start-build").disabled = false;
   }
 }
 
-export function watchJob(started, finished) {
-  // No poll of an older job may remain.
-  stopWatching();
-  // The job record comes from the start request.
-  job = started;
-  onFinished = finished;
-  announced = -2;
-  // Show the start state at once.
-  renderJob();
-  // The first status is fetched at once.
-  poll();
+async function cancelBuild() {
+  if (!isRunning()) return;
+  try {
+    // Returns when the build processes have ended.
+    await api.cancelJob(job.job_id);
+    forgetResult();
+    announce(t("build_cancelled"));
+    byId("start-build").focus();
+  } catch (error) {
+    showError(error);
+  }
 }
 
-export function stopWatching() {
+// Stop polling and hide progress and downloads.
+export function forgetResult() {
   clearTimeout(timer);
-  // Forget the job.
   job = null;
+  renderResult();
+}
+
+export function setUpResult() {
+  byId("start-build").addEventListener("click", startBuild);
+  byId("cancel-build").addEventListener("click", cancelBuild);
 }

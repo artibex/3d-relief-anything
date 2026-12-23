@@ -2,7 +2,8 @@
 
 Usage: pass ``Backends(engine="fake_engine", export="fake_export")``. Faults are
 chosen with FAKE_ENGINE_FAULT (crash, hang, tree, memory, error, bug) or by the
-text of FAKE_ENGINE_FAULT_FILE; process ids are written into FAKE_ENGINE_PID_DIR when that variable is set.
+text of FAKE_ENGINE_FAULT_FILE; process ids are written into
+FAKE_ENGINE_PID_DIR when that variable is set.
 """
 from __future__ import annotations
 

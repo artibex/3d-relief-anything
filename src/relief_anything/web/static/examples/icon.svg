@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Own rocket icon in a round badge. -->
+  <circle cx="256" cy="256" r="246" fill="#1b1f3b"/>
+  <g transform="rotate(45 256 256)">
+    <path d="M256 60c58 52 76 120 76 186v92H180v-92c0-66 18-134 76-186z" fill="#f5f5f5"/>
+    <circle cx="256" cy="200" r="40" fill="#2f80ed"/>
+    <path d="M180 270l-58 66v60l58-32zM332 270l58 66v60l-58-32z" fill="#e63946"/>
+    <rect x="200" y="338" width="112" height="28" fill="#e63946"/>
+    <path d="M214 378h84c0 36-20 58-42 82-22-24-42-46-42-82z" fill="#ffb703"/>
+  </g>
+  <circle cx="110" cy="130" r="14" fill="#ffb703"/>
+  <circle cx="400" cy="390" r="14" fill="#ffb703"/>
+</svg>

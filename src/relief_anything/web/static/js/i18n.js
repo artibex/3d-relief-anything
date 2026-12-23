@@ -51,6 +51,10 @@ export function translatePage(root = document) {
     // Plain text content of marked elements.
     element.textContent = t(element.dataset.i18n);
   });
+  root.querySelectorAll("[data-i18n-title]").forEach((element) => {
+    // Sighted mouse users read the name of a sign button here.
+    element.title = t(element.dataset.i18nTitle);
+  });
   root.querySelectorAll("[data-i18n-alt]").forEach((element) => {
     element.alt = t(element.dataset.i18nAlt);
   });
