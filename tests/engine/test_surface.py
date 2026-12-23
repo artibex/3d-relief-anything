@@ -1,4 +1,5 @@
 """The live 3D surface matches the build and reuses earlier work."""
+# restore old file times, change single request fields
 import os
 from dataclasses import replace
 
@@ -7,9 +8,12 @@ import pytest
 
 # shared drawings and requests
 from engine_helpers import BLACK, GOLD, RED, request_for, save, top_height
+
+# drawing and neighbourhood filters
 from PIL import Image, ImageDraw
 from scipy import ndimage as ndi
 
+# public API and the cache internals under test
 from relief_anything import engine
 from relief_anything.contracts import ReliefError
 from relief_anything.engine import preview
@@ -32,6 +36,7 @@ def metal_picture(strokes: int = 0) -> Image.Image:
     ramp = np.linspace(0, 1, 640)[None, :, None]  # curved metal
     dark, light = np.array((170, 125, 45)), np.array((250, 215, 130))
     gold = (dark + ramp * (light - dark)).repeat(480, axis=0)
+    # black frame around the metal
     image = Image.new("RGB", (800, 600), BLACK)
     image.paste(Image.fromarray(gold.astype(np.uint8)), (80, 60))
     draw = ImageDraw.Draw(image)
@@ -56,6 +61,7 @@ def probe_points(surface) -> list:
     calm = (ndi.maximum_filter(levels, CLEARANCE_PX)
             == ndi.minimum_filter(levels, CLEARANCE_PX))  # away from edges
     rows, cols = np.nonzero(calm & (surface.levels != 255))
+    # seeded, so every run probes the same pixels
     chosen = np.random.default_rng(5).choice(len(rows), SAMPLES, False)
     return list(zip(rows[chosen], cols[chosen], strict=True))
 
@@ -76,8 +82,10 @@ def height_errors(surface, model, texture_mm: float) -> tuple:
     for row, col in probe_points(surface):
         x = (col + 0.5) * surface.size_mm[0] / cols  # picture -> model
         y = (rows - row - 0.5) * surface.size_mm[1] / rows  # y points up
+        # the height formula of the SurfacePreview contract
         shade = surface.texture[row, col] / 255 * texture_mm
         wanted = surface.tops_mm[surface.levels[row, col]] + shade
+        # parts variant: the highest body is the visible one
         built = max(top_height(part, x, y) for part in model.plates[0].parts)
         (textured if surface.texture[row, col] else flat).append(
             abs(built - wanted))
@@ -95,21 +103,26 @@ def test_surface_heights_match_the_mesh(tmp_path, variant, strokes):
         strokes: Engraved strokes of the picture.
     """
     path = save(metal_picture(strokes), tmp_path, "metal.png")
+    # both sliders away from their defaults
     request = request_for(path, long_sides_mm=(120.0,), relief_scale=1.5,
                           texture_mm=1.0)
     surface = engine.preview_surface(path, request, variant)
+    # full resolution meshes as the reference
     model = engine.build_variant(path, request, variant, lambda *step: None)
     flat, textured = height_errors(surface, model, request.texture_mm)
     assert len(flat) and len(textured), "both kinds were probed"
     assert flat.max() < 0.02
+    # shading is sampled more coarsely, so it gets more slack
     assert textured.max() < TEXTURE_TOLERANCE_MM
     # the picture as a whole: size, peak, filaments and the recess level
     size = model.plates[0].size_mm
     assert surface.size_mm == pytest.approx(size[:2], abs=0.6)
+    # the shading reaches the slider value on both sides
     peak = surface.tops_mm[-1] + request.texture_mm
     assert size[2] == pytest.approx(peak, abs=0.02)
     assert surface.filament_hexes == tuple(f.hex for f in model.filaments)
     colours = len(surface.filament_hexes)
+    # engraving adds exactly one level to one per colour
     assert len(surface.tops_mm) == colours + (1 if strokes else 0)
     assert surface.notes == model.notes
 
@@ -122,10 +135,12 @@ def test_surface_picture_is_limited_and_cropped(badge_png):
     """
     request = request_for(badge_png, long_sides_mm=(160.0,), texture_mm=0.0)
     surface = engine.preview_surface(badge_png, request, "swap", max_px=200)
+    # shape and types of the contract
     assert max(surface.levels.shape) == 200
     assert surface.levels.shape == surface.texture.shape
     assert surface.levels.dtype == surface.texture.dtype == np.uint8
     assert surface.levels[0, 0] == 255, "round plate: corner is outside"
+    # no texture wanted, true size kept despite the small picture
     assert not surface.texture.any()
     assert max(surface.size_mm) == pytest.approx(160.0, abs=0.01)
     assert set(np.unique(surface.levels)) <= {255, *range(8)}
@@ -135,6 +150,7 @@ def test_surface_picture_is_limited_and_cropped(badge_png):
 @pytest.mark.parametrize("max_px", [0, 5000])
 def test_surface_size_limit_is_checked(badge_png, max_px):
     """Args: badge_png, max_px."""
+    # too small to show anything, or above the preview limit
     with pytest.raises(ReliefError) as raised:
         engine.preview_surface(
             badge_png, request_for(badge_png), "swap", max_px)
@@ -148,12 +164,13 @@ def test_only_shape_changes_classify_again(monkeypatch, badge_png):
         monkeypatch: pytest patcher.
         badge_png: Flat logo.
     """
-    CACHE.clear()
+    CACHE.clear()  # earlier tests may have classified this badge
     runs, original = [], preview.classify_plate
     monkeypatch.setattr(preview, "classify_plate",
                         lambda task: runs.append(1) or original(task))
     request = request_for(badge_png)
     first = engine.preview_surface(badge_png, request, "swap")
+    # other filament colours, same image colours
     recoloured = tuple(replace(entry, filament_hex="#336699")
                        for entry in request.palette)
     for changes in ({"relief_scale": 2.0}, {"texture_mm": 0.0},
@@ -163,9 +180,11 @@ def test_only_shape_changes_classify_again(monkeypatch, badge_png):
     # "parts" classifies like "swap"
     engine.preview_surface(badge_png, request, "parts")
     assert len(runs) == 1
+    # the reused maps still get the new heights
     taller = engine.preview_surface(
         badge_png, replace(request, relief_scale=2.0), "swap")
     assert taller.tops_mm[-1] > first.tops_mm[-1]
+    # margin and outline change the 2D picture
     engine.preview_surface(
         badge_png, replace(request, margin_mm=6.0), "swap")
     engine.preview_surface(
@@ -185,15 +204,17 @@ def test_an_edited_file_is_read_again(tmp_path):
         ImageDraw.Draw(image).rectangle((left, 100, left + 99, 199), fill=GOLD)
         image.save(tmp_path / "moving.bmp.png", compress_level=0)
 
-    draw(40)
+    draw(40)  # first version of the upload
     path = tmp_path / "moving.bmp.png"
     before_status = path.stat()
+    # one palette for both versions of the file
     request = request_for(path, background="keep", outline="rectangle")
     before = engine.preview_surface(path, request, "swap")
-    draw(260)
+    draw(260)  # edit in place, then fake the old times
     os.utime(path, ns=(before_status.st_atime_ns, before_status.st_mtime_ns))
     assert path.stat().st_size == before_status.st_size
     after = engine.preview_surface(path, request, "swap")
+    # the square moved, so the levels must differ
     assert not np.array_equal(before.levels, after.levels)
 
 
@@ -201,13 +222,17 @@ def test_cache_stays_within_its_limits():
     """Old entries leave first; shared arrays count once and are frozen."""
     cache = BoundedCache(max_bytes=250, max_entries=3)
     block = cache.get_or_make("a", lambda: np.zeros(100, np.uint8))
+    # a second entry that holds the same array
     cache.get_or_make("same", lambda: (block, block))
     assert cache.stored_bytes() == 100
+    # callers cannot damage what others will read
     with pytest.raises(ValueError):
         block[0] = 1
+    # three more entries force the first ones out
     for name in "bcd":
         cache.get_or_make(name, lambda: np.zeros(100, np.uint8))
     assert cache.stored_bytes() <= 250
+    # asking again for the first key computes anew
     made = []
     cache.get_or_make("a", lambda: made.append(1))
     assert made, "the oldest entry was dropped"

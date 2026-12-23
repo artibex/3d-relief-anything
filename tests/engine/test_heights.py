@@ -1,4 +1,5 @@
 """Slider controlled band thickness and texture height."""
+# copies of a request with one bad value
 from dataclasses import replace
 
 import numpy as np
@@ -8,6 +9,7 @@ import pytest
 from engine_helpers import BLACK, build, request_for, save
 from PIL import Image
 
+# public API, data types and the height rules
 from relief_anything import engine
 from relief_anything.contracts import PaletteColour, ReliefError, ReliefRequest
 from relief_anything.engine.levels import band_layers, colour_scheme, height_plan
@@ -50,9 +52,11 @@ def test_plan_scales_bands_but_not_the_recess(scale):
         scale: Relief factor.
     """
     request = ReliefRequest(grey_palette(), relief_scale=scale)
+    # engraved=True adds the recess level
     scheme = colour_scheme(request.palette, "swap")
     plan = height_plan(scheme, (0, 1, 2), True, request, LAYER)
     assert all(on_grid(top) for top in plan.tops)
+    # four levels: base, red, recess floor and the flat white top
     base, red, floor, top = plan.tops
     # band thickness in layers, independent of the float grid
     assert round((red - base) / LAYER) == band_layers(
@@ -76,6 +80,7 @@ def test_relief_scale_raises_the_built_model(badge_png, variant):
     """
     plain, _ = build(badge_png, variant, texture_mm=0.0)
     tall, _ = build(badge_png, variant, texture_mm=0.0, relief_scale=2.0)
+    # footprints are equal, only the height may differ
     low, high = plain.plates[0].size_mm, tall.plates[0].size_mm
     assert high[:2] == pytest.approx(low[:2], abs=0.01)
     # the part above the base plate is about twice as thick
@@ -95,6 +100,7 @@ def test_texture_height_follows_the_slider(tmp_path, height):
     ramp = np.linspace(0, 1, 500)[None, :, None]  # curved metal
     dark, light = np.array((150, 105, 30)), np.array((250, 215, 130))
     shaded = (dark + ramp * (light - dark)).repeat(300, axis=0)
+    # a black ground becomes the base plate
     image = Image.new("RGB", (700, 500), (0, 0, 0))
     image.paste(Image.fromarray(shaded.astype(np.uint8)), (100, 100))
     path = save(image, tmp_path, "metal.png")
@@ -116,6 +122,7 @@ def test_slider_values_outside_the_range_are_refused(badge_png, changes):
         changes: Bad request field.
     """
     request = replace(request_for(badge_png), **changes)
+    # the preview validates like the build
     with pytest.raises(ReliefError) as raised:
         engine.render_preview(badge_png, request, "swap")
     assert raised.value.code == "invalid_request"
