@@ -10,9 +10,7 @@ fallback without WebGL, and writes screenshots into DIR.
 from __future__ import annotations
 
 import argparse  # output folder and browser path
-import os  # load of the machine
 import socket  # free port
-import statistics  # median of the timings
 import subprocess  # server process
 import sys  # interpreter and exit status
 import tempfile  # server data
@@ -22,12 +20,14 @@ from pathlib import Path  # screenshots
 
 from playwright.sync_api import sync_playwright  # browser
 from ui_audit import AUDIT, COVERED, HEIGHTS, MAIN_VISIBLE
+from ui_extra import BUILD_TIMEOUT_MS, measure, without_webgl
 
 SERVER = Path(__file__).parent / "fake_server.py"  # app with fakes
 MAX_TABS = 120  # keyboard walk before giving up
-BUILD_TIMEOUT_MS = 600_000  # a real build of all variants may take minutes
-MEASUREMENTS = 7  # slider releases per timing
 GPU = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+# The model is current and more answers than n have arrived.
+SETTLED = """n => { const box = document.getElementById('canvas-box');
+  return box.dataset.busy === 'false' && Number(box.dataset.surfaces) > n }"""
 # Viewport, device scale and colour scheme of every pass.
 VIEWS = {
     "desktop-dark": ((1280, 900), 1, "dark"),
@@ -217,12 +217,7 @@ class Run:
         Returns:
             Nothing.
         """
-        self.page.wait_for_function(
-            """n => { const box = document.getElementById('canvas-box');
-              return box.dataset.busy === 'false' && Number(box.dataset.surfaces) > n }""",
-            arg=above,
-            timeout=60_000,
-        )
+        self.page.wait_for_function(SETTLED, arg=above, timeout=60_000)
         # One frame for the picture itself.
         self.page.wait_for_timeout(150)
 
@@ -325,7 +320,8 @@ class Run:
         self.tab_to("#colour-up")
         self.press("Enter")
         # The focus stays with the moved colour's buttons.
-        assert page.evaluate("document.activeElement.id") in ("colour-up", "colour-down")
+        focused = page.evaluate("document.activeElement.id")
+        assert focused in ("colour-up", "colour-down"), focused
         self.check("3-colours")
         self.check_main("colour options")
         if count > 2:
@@ -368,7 +364,8 @@ class Run:
         """
         page = self.page
         page.click("[data-language='en']")
-        assert page.inner_text("#start-build") in ("Make print files", "Make them again")
+        button = page.inner_text("#start-build")
+        assert button in ("Make print files", "Make them again"), button
         assert page.inner_text("label[for=size]") == "Size"
         self.settle()
         self.check("5-english")
@@ -398,79 +395,6 @@ class Run:
             Two numbers in CSS pixels.
         """
         return self.page.evaluate(HEIGHTS)
-
-
-def measure(run: Run, url: str) -> None:
-    """Time from a released slider to the model on screen.
-
-    Args:
-        run: Fresh pass.
-        url: Server address.
-
-    Returns:
-        Nothing; the figures are printed.
-    """
-    run.open_example(url)
-    page = run.page
-    load = os.getloadavg()[0]
-    for selector, label in (("#size", "size"), ("#margin", "border")):
-        times = []
-        page.focus(selector)
-        for _ in range(MEASUREMENTS):
-            before = run.surfaces_done()
-            started = time.perf_counter()
-            page.keyboard.press("ArrowRight")
-            page.wait_for_function(
-                "n => Number(document.getElementById('canvas-box').dataset.surfaces) > n",
-                arg=before,
-                polling="raf",
-            )
-            times.append((time.perf_counter() - started) * 1000)
-        print(
-            f"slider release -> new model ({label}): median "
-            f"{statistics.median(times):.0f} ms, max {max(times):.0f} ms, "
-            f"load {load:.1f} on {os.cpu_count()} CPUs, {MEASUREMENTS} runs"
-        )
-
-
-def without_webgl(browser_type, launch: dict, url: str, out: Path) -> list[str]:
-    """Check that everything else works when the browser has no 3D.
-
-    Args:
-        browser_type: Playwright chromium.
-        launch: Launch options.
-        url: Server address.
-        out: Screenshot folder.
-
-    Returns:
-        Error messages, empty on success.
-    """
-    browser = browser_type.launch(**launch, args=["--disable-3d-apis"])
-    page = browser.new_page(locale="de-DE", viewport={"width": 1280, "height": 900})
-    errors: list[str] = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(url)
-    page.wait_for_selector("body[data-ready]")
-    page.click('[data-example="logo"]')
-    # The flat picture stands in for the model.
-    page.wait_for_selector("#flat-view[src]")
-    page.wait_for_function(
-        "() => document.getElementById('canvas-box').dataset.busy === 'false'"
-    )
-    if page.is_visible("#viewer-canvas") or not page.is_visible("#no-webgl"):
-        errors.append("fallback not shown")
-    picture = page.get_attribute("#flat-view", "src")
-    page.click("#margin-more")
-    page.wait_for_function(
-        "old => document.getElementById('flat-view').src !== old", arg=picture
-    )
-    page.screenshot(path=out / "no-webgl.png")
-    page.click("#start-build")
-    page.wait_for_selector("#result:not([hidden])", timeout=BUILD_TIMEOUT_MS)
-    if not page.get_attribute("#download-best", "href").startswith("api/jobs/"):
-        errors.append("no recommended download")
-    browser.close()
-    return errors
 
 
 def one_pass(browser, name: str, url: str, out: Path) -> bool:

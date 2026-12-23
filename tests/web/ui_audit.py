@@ -20,11 +20,13 @@ AUDIT = """() => {
   const problems = [];
   let lowest = 99, smallest = 999;
   for (const node of document.querySelectorAll("body *")) {
-    const own = [...node.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim());
+    const own = [...node.childNodes]
+      .some((c) => c.nodeType === 3 && c.textContent.trim());
     const form = node.matches("select, input[type=text], input[type=number]");
     const box = node.getBoundingClientRect();
     if (!(own || form) || box.width < 2 || box.height < 2) continue;
-    if (node.closest(".visually-hidden, .skip-link, option, [hidden], noscript")) continue;
+    const skipped = ".visually-hidden, .skip-link, option, [hidden], noscript";
+    if (node.closest(skipped)) continue;
     if (!node.checkVisibility()) continue;
     const style = getComputedStyle(node);
     const pair = [luminance(channels(style.color)), luminance(background(node))].sort();
@@ -41,7 +43,8 @@ AUDIT = """() => {
     .filter((n) => n.checkVisibility() && n.getBoundingClientRect().height > 1)
     .filter((n) => n.getBoundingClientRect().height < 43.5
       || n.getBoundingClientRect().width < 43.5)
-    .map((n) => `small target ${n.tagName} ${n.id} ${n.textContent.trim().slice(0, 30)}`);
+    .map((n) => `small target ${n.tagName}#${n.id} `
+      + n.textContent.trim().slice(0, 30));
   // Horizontal scrolling of the page or of the control column hides content.
   const column = document.querySelector(".panel-scroll");
   const overflow = Math.max(document.documentElement.scrollWidth - window.innerWidth,
@@ -56,11 +59,14 @@ COVERED = """() => {
   const box = node.getBoundingClientRect();
   const points = [[0.5, 0.5], [0.2, 0.3], [0.8, 0.7]];
   const free = points.some(([fx, fy]) => {
-    const hit = document.elementFromPoint(box.left + box.width * fx, box.top + box.height * fy);
-    return hit && (node === hit || node.contains(hit) || node.closest("label")?.contains(hit));
+    const [x, y] = [box.left + box.width * fx, box.top + box.height * fy];
+    const hit = document.elementFromPoint(x, y);
+    const label = node.closest("label");
+    return hit && (node === hit || node.contains(hit) || label?.contains(hit));
   });
   if (free) return "";
-  return `covered: ${node.tagName}#${node.id} at ${Math.round(box.top)}..${Math.round(box.bottom)}`;
+  const [top, bottom] = [Math.round(box.top), Math.round(box.bottom)];
+  return `covered: ${node.tagName}#${node.id} at ${top}..${bottom}`;
 }"""
 
 # Is the main button (or the progress that replaces it) fully inside the window?
@@ -71,7 +77,8 @@ MAIN_VISIBLE = """() => {
   const box = node.getBoundingClientRect();
   const inside = box.top >= 0 && box.left >= 0
     && box.bottom <= window.innerHeight + 0.5 && box.right <= window.innerWidth + 0.5;
-  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+  const hit = document.elementFromPoint(x, y);
   if (!inside) return `main button outside the window: ${box.top}..${box.bottom}`;
   return node === hit || node.contains(hit) ? "" : "main button is covered";
 }"""
