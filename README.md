@@ -1,8 +1,9 @@
 # 3d-relief-anything
 
 Turn logos, coats of arms, signs, icons and photos into multi-colour 3D print
-reliefs. A self-hosted web app in one container: no AI, no cloud, no calls to
-other servers. ([Deutsch](#deutsch))
+reliefs. A self-hosted web app in one container. The standard image works without
+AI; an [optional second image](#photo-ai-optional) can cut out the subject of
+photos. No cloud, no calls to other servers. ([Deutsch](#deutsch))
 
 ![The workspace: live 3D model, colours and download](docs/images/workspace.png)
 
@@ -22,6 +23,8 @@ make up                     # or without make: docker compose up -d
 | `make update` | fetch the newest image and restart |
 | `make logs`, `make status` | look at the log, check the state |
 | `make up-local` | build the image from this checkout and start it |
+
+Add `PHOTO_AI=1` to any of these for the image with [photo AI](#photo-ai-optional).
 
 `make` uses podman if it is installed, otherwise docker. To choose yourself:
 `make up ENGINE=docker` or `make up ENGINE="sudo docker"`. For podman it starts
@@ -50,9 +53,55 @@ ones. `parts` avoids that and costs more filament and time.
   gradients and shadows (they become hard colour borders), busy backgrounds.
 * **Photos:** they are reduced to 2 to 8 flat colours. Faces, gradients and fine
   detail are largely lost; expect a poster look, not a photograph. A plain
-  background and strong contrast help.
+  background and strong contrast help, or let the [photo AI](#photo-ai-optional)
+  cut out the subject.
 
 The [`examples/`](examples/) folder has drawings to try.
+
+## Photo AI (optional)
+
+A second image, tagged `…-photo-ai`, can **cut out the subject** of a photo, so a
+busy background does not end up in the relief. It uses the ready-made model
+[BiRefNet-lite](https://github.com/ZhengPeng7/BiRefNet), which is part of the
+image: nothing is downloaded while it runs. It only works when you ask for it,
+one photo at a time.
+
+```sh
+make up PHOTO_AI=1          # published image latest-photo-ai, 12 GB memory limit
+make update PHOTO_AI=1      # also: down, logs, status, up-local, image, smoke, scan
+```
+
+Without make, put this line into `.env` next to `docker-compose.yml`; then the
+usual `docker compose up -d`, `pull` and `down` use the photo AI image:
+
+```sh
+COMPOSE_FILE=docker-compose.yml:docker-compose.photo-ai.yml
+```
+
+Both images use the same data volume, so you can switch back and forth; `make up`
+without `PHOTO_AI=1` (and without that line) returns to the standard image. To
+stay on one version, add
+`RELIEF_IMAGE=ghcr.io/artibex/3d-relief-anything:<version>-photo-ai`. From a
+checkout without a container: `uv sync --locked --extra photo-ai` and
+`RELIEF_PHOTO_AI_MODEL=/path/to/model.onnx` (origin and checksum:
+[LICENSES/birefnet/NOTICE](LICENSES/birefnet/NOTICE)).
+
+**What it needs**
+
+* About **8 GB of free memory** while a photo is cut out (the model peaks at
+  about 6.8 GB). Too heavy for small home servers and most single-board computers.
+* About **15 to 60 seconds** per photo, depending on the processor.
+* About **200 MB more download** and 300 MB more disk space than the standard
+  image.
+
+**What it does not do**
+
+* It does not make a better height relief: it only removes the background.
+  Faces and fine detail are reduced to flat colours as before.
+* It is of no use for landscapes and other pictures without a clear subject. If
+  nearly nothing would remain, the original picture is used (`no_subject_found`).
+* Images that are transparent already, and drawings (SVG), are left as they are.
+* It can be wrong: check the preview before printing.
 
 ## Printers and files
 
@@ -116,8 +165,12 @@ Environment variables; with compose put them into a `.env` file next to
 | `RELIEF_RATE_PER_MINUTE` | `90` | changing requests per client; live previews eight times, reading ten times as many |
 | `RELIEF_TRUSTED_PROXIES` | empty | addresses or networks whose `X-Forwarded-*` headers count |
 | `RELIEF_ALLOWED_ORIGINS` | empty | extra origins that may send changing requests |
+| `RELIEF_PHOTO_AI_MODEL` | empty (photo AI image: `/opt/relief/models/birefnet-lite.onnx`) | model file of the photo AI; empty = off |
+| `RELIEF_PHOTO_AI_MEMORY_MB` | `7500` | free memory a cut-out needs; refused below that |
+| `RELIEF_PHOTO_AI_TIMEOUT_S` | `300` | longest cut-out |
 
-Compose only: `RELIEF_PUBLISH_PORT` (`8000`), `RELIEF_MEMORY_LIMIT` (`4g`),
+Compose only: `RELIEF_PUBLISH_PORT` (`8000`), `RELIEF_MEMORY_LIMIT` (`4g`; with
+photo AI `12g`, room for the model, one build and the previews at once),
 `RELIEF_UID` and `RELIEF_GID` (`10001`), `RELIEF_IMAGE`.
 
 The variants of one image are built in parallel processes that split the cores,
@@ -136,7 +189,8 @@ Classic image processing and geometry: the background and the main colours are
 found, every pixel is assigned to a colour, lines thinner than the printable
 width are widened, the colour areas are traced as outlines and turned into
 closed solids, and these are written as 3MF and STL. The same input gives the
-same output.
+same output. The optional photo AI only adds one step before all this: a model
+marks the subject of a photo.
 
 ## Limits
 
@@ -148,7 +202,7 @@ same output.
 * The live 3D view works with a reduced resolution, so fine lines and engravings
   can differ slightly; the downloads have the full detail.
 * Large sizes, several sizes or many colours need more time and memory. Plan
-  4 GB for the container.
+  4 GB for the container, 12 GB with the photo AI.
 
 ## Troubleshooting
 
@@ -160,6 +214,8 @@ same output.
 | `forbidden_origin` behind a proxy | Pass the `Host` header on, or set `RELIEF_ALLOWED_ORIGINS`. |
 | `data folder is not writable` | The volume belongs to another user: set `RELIEF_UID` and `RELIEF_GID` to its owner, or remove the volume. |
 | `engine_unavailable` | The installation is incomplete: rebuild the image. |
+| `not_enough_memory` when cutting out a subject | The model needs about 8 GB free: close other programs, do not set `RELIEF_MEMORY_LIMIT` too low, with Docker Desktop give the virtual machine more memory. Everything else works without it. |
+| `ai_unavailable`, or no option to cut out the subject | The running image has no photo AI: `make up PHOTO_AI=1`. A `RELIEF_IMAGE` in `.env` must end in `-photo-ai`. |
 | Colours change at the wrong height (not Bambu Lab) | Your printer profile replaced the layer height, see *Printers and files*. |
 | `make up` cannot reach docker | Your user may not use docker: `make up ENGINE="sudo docker"`. |
 
@@ -171,6 +227,7 @@ make qa test                            # ruff, coding rules, tests
 make run                                # http://127.0.0.1:8000
 make ui-check CHROMIUM=/usr/bin/chromium   # browser check
 make image smoke scan                   # container
+make image smoke scan PHOTO_AI=1        # with photo AI, needs 8 GB free memory
 ```
 
 [docs/api.md](docs/api.md) describes the HTTP routes.
@@ -183,10 +240,22 @@ from the profiles of [Bambu Studio](https://github.com/bambulab/BambuStudio)
 `src/relief_anything/export/resources/bambu/NOTICE`. The 3D view uses
 [three.js](https://threejs.org) (MIT), included with its licence.
 
+The photo AI image additionally contains the weights of BiRefNet-lite from the
+[BiRefNet project](https://github.com/ZhengPeng7/BiRefNet) (Peng Zheng and
+contributors), published under the MIT licence; licence text, origin and checksum
+are in [LICENSES/birefnet/](LICENSES/birefnet/) and in the image next to the
+model. According to the project the weights were trained, among others, on DIS5K,
+a data set whose
+[terms of use](https://github.com/xuebinqin/DIS/blob/main/DIS5K-Dataset-Terms-of-Use.pdf)
+allow non-commercial use only. No training data is included. This is information,
+not legal advice. The standard image contains no model.
+
 ## Deutsch
 
 Aus Logos, Wappen, Schildern, Symbolen und Fotos werden farbige Reliefs für den
-3D-Drucker. Alles läuft auf dem eigenen Rechner, ohne KI und ohne fremde Server.
+3D-Drucker. Alles läuft auf dem eigenen Rechner, ohne fremde Server. Das
+Standard-Image arbeitet ohne KI; ein zweites, optionales Image kann bei Fotos das
+Motiv freistellen.
 
 Start: die Befehle oben unter *Quick start* ausführen (`make up` startet,
 `make down` beendet) und `http://127.0.0.1:8000` öffnen. Bild oder Beispiel
@@ -201,5 +270,16 @@ Kontrast und Bedienung per Tastatur.
   (braucht AMS/MMU).
 
 Fotos werden auf wenige Farbflächen reduziert; Logos und Wappen gelingen
-deutlich besser. Ohne Anmeldung gehört die App nicht ins offene Internet:
+deutlich besser.
+
+**Foto-KI (optional):** `make up PHOTO_AI=1` startet das Image mit dem Zusatz
+`-photo-ai` (ohne make: die `.env`-Zeile oben unter *Photo AI*). Es stellt das
+Motiv eines Fotos frei, braucht etwa 8 GB freien Arbeitsspeicher, 15 bis 60 s je
+Bild und rund 200 MB mehr Download. Die Höhen des Reliefs werden dadurch nicht
+besser, und bei Landschaften hilft es nicht. Die Gewichte stehen unter der
+MIT-Lizenz; trainiert wurden sie u. a. mit DIS5K, dessen Nutzungsbedingungen nur
+nicht-kommerzielle Verwendung erlauben (siehe *Licence and origin*, keine
+Rechtsberatung).
+
+Ohne Anmeldung gehört die App nicht ins offene Internet:
 [docs/reverse-proxy.md](docs/reverse-proxy.md).
