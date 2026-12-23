@@ -48,4 +48,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: make image ENGINE=docker SECURITY_REFRESH="${GITHUB_RUN_ID}"
       - run: make smoke ENGINE=docker
+      # The commands of the quick start with the image built above.
+      - name: Compose start and stop
+        run: |
+          make up-local ENGINE=docker SECURITY_REFRESH="${GITHUB_RUN_ID}"
+          python3 docker/smoke.py http://127.0.0.1:8000/ examples/logo.svg
+          make status down ENGINE=docker
       - run: make scan ENGINE=docker

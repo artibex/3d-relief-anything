@@ -4,6 +4,9 @@ SHELL := /bin/bash
 
 ENGINE ?= $(shell command -v podman > /dev/null && echo podman || echo docker)
 IMAGE ?= relief-anything:dev
+# Docker that needs root: make up ENGINE="sudo docker"
+COMPOSE ?= $(ENGINE) compose
+SERVICE := relief-anything
 # A new value rebuilds the layer with the operating system updates.
 SECURITY_REFRESH ?= $(shell date +%F)
 PLAYWRIGHT := playwright==1.63.0
@@ -13,10 +16,40 @@ BUILD_FLAGS = $(if $(filter podman,$(ENGINE)),--format docker)
 SOURCES = $(shell git ls-files -- '*.py' '*.js' '*.sh' ':!:*/vendor/*' ':!:.github/qa/*')
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: help setup lint qa test ui-check run image smoke scan
+.PHONY: help podman-socket up up-local down logs status update \
+	setup lint qa test ui-check run image smoke scan
 
 help: ## list the targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
+
+# Compose talks to podman through a socket that is often not started yet.
+podman-socket:
+	@if [ "$(ENGINE)" = podman ] && [ ! -S "$$XDG_RUNTIME_DIR/podman/podman.sock" ]; then \
+		echo "Starting the podman socket of this user"; \
+		systemctl --user start podman.socket; \
+	fi
+
+up: podman-socket ## start the app in the background with the published image
+	$(COMPOSE) up -d --wait
+	@echo "Open http://$$($(COMPOSE) port $(SERVICE) 8000)"
+
+up-local: export RELIEF_IMAGE := $(IMAGE)
+up-local: podman-socket image ## build the image from this checkout and start it
+	$(COMPOSE) up -d --wait --no-build --pull never
+	@echo "Open http://$$($(COMPOSE) port $(SERVICE) 8000)"
+
+down: podman-socket ## stop the app; uploads and results stay in the volume
+	$(COMPOSE) down
+
+logs: podman-socket ## follow the log of the app
+	$(COMPOSE) logs -f $(SERVICE)
+
+status: podman-socket ## show whether the app is running and healthy
+	$(COMPOSE) ps
+
+update: podman-socket ## fetch the newest published image and restart
+	$(COMPOSE) pull
+	$(MAKE) up
 
 setup: ## install the locked environment
 	uv sync --locked

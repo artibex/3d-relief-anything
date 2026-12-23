@@ -9,9 +9,21 @@ other servers. ([Deutsch](#deutsch))
 ```sh
 git clone https://github.com/artibex/3d-relief-anything
 cd 3d-relief-anything
-docker compose up -d        # or: podman compose up -d
+make up                     # or without make: docker compose up -d
 # open http://127.0.0.1:8000
 ```
+
+| Command | What it does |
+|---|---|
+| `make up` | start with the published image |
+| `make down` | stop; uploads and results are kept |
+| `make update` | fetch the newest image and restart |
+| `make logs`, `make status` | look at the log, check the state |
+| `make up-local` | build the image from this checkout and start it |
+
+`make` uses podman if it is installed, otherwise docker. To choose yourself:
+`make up ENGINE=docker` or `make up ENGINE="sudo docker"`. For podman it starts
+the user's podman socket if needed, because compose requires it.
 
 Then: **1.** choose an image, **2.** check colours and size, **3.** download.
 The page is in German and English, can be used by keyboard with large type and
@@ -50,6 +62,12 @@ The [`examples/`](examples/) folder has drawings to try.
 
 Always look at the layer preview of your slicer before printing: colours that
 change by height do not show in the prepare view.
+
+**Printers other than Bambu Lab:** the file has no start and end G-code, so
+choose your own printer profile in the slicer. That profile may bring its own
+layer height. Set it back to the values of the print notes in `…_stl.zip`
+(default: 0.2 mm first layer, 0.12 mm layers for the variants that change colour
+by height), otherwise the colour changes no longer match the relief.
 
 ## Command line
 
@@ -139,6 +157,8 @@ same output.
 | `forbidden_origin` behind a proxy | Pass the `Host` header on, or set `RELIEF_ALLOWED_ORIGINS`. |
 | `data folder is not writable` | The volume belongs to another user: set `RELIEF_UID` and `RELIEF_GID` to its owner, or remove the volume. |
 | `engine_unavailable` | The installation is incomplete: rebuild the image. |
+| Colours change at the wrong height (not Bambu Lab) | Your printer profile replaced the layer height, see *Printers and files*. |
+| `make up` cannot reach docker | Your user may not use docker: `make up ENGINE="sudo docker"`. |
 
 ## Development
 
@@ -165,8 +185,8 @@ from the profiles of [Bambu Studio](https://github.com/bambulab/BambuStudio)
 Aus Logos, Wappen, Schildern, Symbolen und Fotos werden farbige Reliefs für den
 3D-Drucker. Alles läuft auf dem eigenen Rechner, ohne KI und ohne fremde Server.
 
-Start: die Befehle oben unter *Quick start* ausführen und
-`http://127.0.0.1:8000` öffnen. Dann: **1.** Bild wählen, **2.** Farben und
+Start: die Befehle oben unter *Quick start* ausführen (`make up` startet,
+`make down` beendet) und `http://127.0.0.1:8000` öffnen. Dann: **1.** Bild wählen, **2.** Farben und
 Größe prüfen, **3.** herunterladen. Die Oberfläche gibt es auf Deutsch, mit
 großer Schrift, hohem Kontrast und Bedienung per Tastatur.
 
