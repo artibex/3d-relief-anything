@@ -89,7 +89,8 @@ class ReliefRequestIn(StrictModel):
     base_mm: Annotated[Millimetres, Field(ge=0.6, le=10)] = 2.0
     # Printability and surface.
     min_feature_mm: Annotated[Millimetres, Field(ge=0.2, le=3)] = 0.45
-    texture: bool = True
+    texture_mm: Annotated[Millimetres, Field(ge=0, le=1.5)] = 0.6
+    relief_scale: Annotated[float, Field(ge=1, le=3, allow_inf_nan=False)] = 1.0
     first_layer_mm: Annotated[Millimetres, Field(ge=0.08, le=0.6)] = 0.2
     layer_mm: Annotated[Millimetres, Field(ge=0.04, le=0.4)] = 0.12
     # Layer heights of the two print methods.

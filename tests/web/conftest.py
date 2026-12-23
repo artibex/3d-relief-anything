@@ -119,6 +119,15 @@ def pid_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
+@pytest.fixture
+def fault_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """File whose text switches the fault, also in already running workers."""
+    path = tmp_path / "fault"
+    monkeypatch.setenv("FAKE_ENGINE_FAULT_FILE", str(path))
+    # Without content the fake behaves well.
+    return path
+
+
 @pytest.fixture(autouse=True)
 def _no_fault(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start every test with a well-behaved fake engine and no RELIEF_* settings."""

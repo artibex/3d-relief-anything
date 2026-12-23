@@ -83,7 +83,7 @@ def process_tree(root_pid: int) -> list[int]:
     return tree
 
 
-def _resident_mb(pids: list[int]) -> int:
+def resident_mb(pids: list[int]) -> int:
     """Add up the resident memory of processes.
 
     Args:
@@ -101,7 +101,7 @@ def _resident_mb(pids: list[int]) -> int:
     return pages * resource.getpagesize() // MEGABYTE
 
 
-def _watch_parent(parent_pid: int, own_group: bool) -> None:
+def watch_parent(parent_pid: int, own_group: bool) -> None:
     """End this worker when the process that started it has gone.
 
     Args:
@@ -128,7 +128,7 @@ def _watch_parent(parent_pid: int, own_group: bool) -> None:
     threading.Thread(target=watch, daemon=True).start()
 
 
-def _apply_limits(limits: Limits, threads: int) -> None:
+def apply_limits(limits: Limits, threads: int) -> None:
     """Set resource limits and thread pool sizes of the current worker.
 
     Args:
@@ -161,7 +161,7 @@ def _apply_limits(limits: Limits, threads: int) -> None:
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
 
 
-def _run_task(payload: bytes, report: Callable) -> tuple:
+def run_task(payload: bytes, report: Callable) -> tuple:
     """Execute the pickled task and turn the outcome into a message.
 
     Args:
@@ -205,8 +205,8 @@ def _worker_main(connection, parent_pid, own_group, limits, threads, payload) ->
     # The group lets the supervisor kill everything this worker starts.
     if own_group:
         os.setsid()
-    _watch_parent(parent_pid, own_group)
-    _apply_limits(limits, threads)
+    watch_parent(parent_pid, own_group)
+    apply_limits(limits, threads)
 
     def report(fraction: float, step: str) -> None:
         """Forward progress to the supervisor.
@@ -220,8 +220,31 @@ def _worker_main(connection, parent_pid, own_group, limits, threads, payload) ->
         """
         connection.send(("progress", float(fraction), str(step)))
 
-    connection.send(_run_task(payload, report))
+    connection.send(run_task(payload, report))
     connection.close()
+
+
+def kill_process(process, own_group: bool) -> None:
+    """End a started process together with everything it started.
+
+    Args:
+        process: multiprocessing process object.
+        own_group: True when it leads a process group.
+
+    Returns:
+        Nothing; the process is reaped.
+    """
+    pid = process.pid or 0
+    if process.is_alive():
+        # Collect descendants first: a dead parent would orphan them.
+        for member in reversed(process_tree(pid)):
+            with suppress(ProcessLookupError, PermissionError):
+                os.kill(member, signal.SIGKILL)
+    # The group also holds stragglers whose parent is already gone.
+    if own_group:
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGKILL)
+    process.join(EXIT_GRACE_SECONDS)
 
 
 class _Worker:
@@ -294,17 +317,7 @@ class _Worker:
         Returns:
             Nothing; the process is reaped.
         """
-        if self.process.is_alive():
-            # Collect descendants first: a dead parent would orphan them.
-            tree = process_tree(self.pid)
-            for pid in reversed(tree):
-                with suppress(ProcessLookupError, PermissionError):
-                    os.kill(pid, signal.SIGKILL)
-        # The group also holds stragglers whose parent is already gone.
-        if self.own_group:
-            with suppress(ProcessLookupError, PermissionError):
-                os.killpg(self.pid, signal.SIGKILL)
-        self.process.join(EXIT_GRACE_SECONDS)
+        kill_process(self.process, self.own_group)
         # Free the pipe of this worker.
         self.connection.close()
 
@@ -379,7 +392,7 @@ def _exceeded_limit(
     if not (check_memory and limits.memory_mb):
         return None
     used = sum(
-        _resident_mb(process_tree(worker.pid)) for worker in running.values()
+        resident_mb(process_tree(worker.pid)) for worker in running.values()
     )
     # Carry on while the total stays below the bound.
     return "memory_limit" if used > limits.memory_mb else None

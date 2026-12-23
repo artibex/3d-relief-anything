@@ -7,12 +7,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Request  # routing
 from fastapi.responses import FileResponse  # downloads
 
-from relief_anything.contracts import VARIANTS
 from relief_anything.web.errors import ApiError
 from relief_anything.web.jobs import Job
-
-# The 3D model route serves these files.
-from relief_anything.web.model3d import viewer_path
 from relief_anything.web.routes_uploads import checked_request, upload_image
 from relief_anything.web.schemas import JobIn
 from relief_anything.web.services import services_of
@@ -147,22 +143,3 @@ def download_archive(request: Request, job_id: str) -> FileResponse:
         filename=f"{job.slug}_all.zip",
         media_type="application/zip",
     )
-
-
-@router.get("/{job_id}/model/{variant}")
-def viewer_model(request: Request, job_id: str, variant: str) -> FileResponse:
-    """Send the simplified mesh for the 3D view.
-
-    Args:
-        request: Current request.
-        job_id: Job id.
-        variant: Variant id.
-
-    Returns:
-        Binary model file.
-    """
-    job = _finished_job(request, job_id)
-    # Only known ids become part of the file name.
-    if variant not in VARIANTS or variant not in job.models:
-        raise ApiError("not_found")
-    return FileResponse(viewer_path(job.folder, variant), media_type=BINARY)

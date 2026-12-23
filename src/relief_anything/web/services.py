@@ -10,11 +10,12 @@ from fastapi import Request  # access from routes
 
 from relief_anything.build import Backends
 from relief_anything.web.errors import ApiError
-from relief_anything.web.jobs import JobManager, QuickRunner
+from relief_anything.web.jobs import JobManager
 
 # Data folder of uploads and jobs.
 from relief_anything.web.settings import Settings
 from relief_anything.web.storage import Storage
+from relief_anything.web.warm import PreviewPool
 
 MEGABYTE = 1024 * 1024  # bytes per megabyte
 SECONDS_PER_HOUR = 3600  # retention is set in hours
@@ -27,9 +28,9 @@ class Services:
     settings: Settings
     backends: Backends
     storage: Storage
-    # Build queue and preview runner.
+    # Build queue and warm preview workers.
     jobs: JobManager
-    quick: QuickRunner
+    quick: PreviewPool
 
     def cleanup(self) -> None:
         """Remove expired and surplus data.

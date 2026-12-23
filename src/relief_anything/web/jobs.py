@@ -5,13 +5,10 @@ runs in its own process tree; its state survives a restart in job.json.
 """
 from __future__ import annotations
 
-import asyncio  # previews must not block the event loop
 import logging  # failures for the operator
 import shutil  # copy the image into the job
 import threading  # queue workers
 from collections import deque  # waiting jobs
-from collections.abc import Callable  # task functions
-from concurrent.futures import ThreadPoolExecutor  # preview waiters
 from dataclasses import dataclass, field, replace  # job record
 from pathlib import Path  # files
 
@@ -39,7 +36,6 @@ SAVED_FIELDS = (
     "error",
     "files",
     "warnings",
-    "models",
 )
 
 
@@ -55,7 +51,6 @@ class Job:
     error: str = ""  # code of a failure
     files: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
-    models: list = field(default_factory=list)  # variants with a 3D view
     folder: Path | None = None
     request: ReliefRequest | None = None
     image_path: Path | None = None
@@ -375,8 +370,8 @@ class JobManager:
             job.state, job.error = "failed", "internal_error"
         else:
             job.files = outcome["files"]
-            job.warnings, job.models = outcome["warnings"], outcome["models"]
-            # Files, warnings and models appear together.
+            job.warnings = outcome["warnings"]
+            # Files and warnings appear together.
             job.state, job.progress, job.step = "done", 1.0, "done"
         job.save()
 
@@ -398,65 +393,3 @@ class JobManager:
         for thread in self.threads:
             thread.join(CANCEL_WAIT_SECONDS)
         self.threads.clear()
-
-
-class QuickRunner:
-    """Analysis and previews: few at a time, few waiting, each time-limited."""
-
-    def __init__(self, settings: Settings) -> None:
-        """Set up the waiting threads.
-
-        Args:
-            settings: Preview limits.
-
-        Returns:
-            Nothing.
-        """
-        parallel = settings.parallel_previews
-        self.executor = ThreadPoolExecutor(max_workers=parallel)
-        self.slots = threading.BoundedSemaphore(parallel + settings.preview_queue)
-        self.stop = threading.Event()  # set at shutdown
-        self.limits = Limits(
-            timeout_s=settings.preview_timeout_s,
-            memory_mb=settings.preview_memory_mb,
-            file_mb=settings.max_upload_mb,
-        )
-        cores = resources.worker_count(settings.workers)
-        self.threads = max(1, cores // parallel)
-
-    async def run(self, target: Callable, args: tuple):
-        """Run a task in a worker process without blocking the event loop.
-
-        Args:
-            target: Task function of web.tasks.
-            args: Its arguments after the progress callback.
-
-        Returns:
-            Result of the task.
-
-        Raises:
-            ApiError: busy.
-            ReliefError: Failure of the task or exceeded limit.
-        """
-        if not self.slots.acquire(blocking=False):
-            raise ApiError("busy", retry_after=5)
-        future = self.executor.submit(
-            run_isolated,
-            target,
-            args,
-            self.limits,
-            threads=self.threads,
-            cancel=self.stop,
-        )
-        # Released by the thread, even when the client gives up waiting.
-        future.add_done_callback(lambda _: self.slots.release())
-        return await asyncio.wrap_future(future)
-
-    def shutdown(self) -> None:
-        """Kill running tasks and stop the threads.
-
-        Returns:
-            Nothing.
-        """
-        self.stop.set()
-        self.executor.shutdown(wait=True, cancel_futures=True)

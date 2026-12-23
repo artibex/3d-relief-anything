@@ -186,6 +186,7 @@ export default {
   error_internal_error: "Interner Fehler.",
   error_engine_unavailable: "Die Bildverarbeitung ist nicht installiert.",
   error_forbidden_origin: "Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte die Seite neu laden.",
+  error_superseded: "Durch eine neuere Anfrage ersetzt.",
   error_server_restarted: "Der Server wurde neu gestartet. Bitte noch einmal erzeugen.",
   error_job_not_finished: "Der Auftrag ist noch nicht fertig.",
 };

@@ -4,6 +4,7 @@ Usage: ``app.include_router(router)``; documented in docs/api.md.
 """
 from __future__ import annotations
 
+import gzip  # the surface compresses very well
 from dataclasses import asdict  # analysis as JSON
 from pathlib import Path  # stored image
 from typing import Annotated  # parameter metadata
@@ -20,13 +21,14 @@ from relief_anything.web.errors import ApiError
 from relief_anything.web.schemas import AnalysisIn, PreviewIn, ReliefRequestIn
 from relief_anything.web.services import Services, services_of
 from relief_anything.web.storage import read_json, write_json
-from relief_anything.web.tasks import analyse_task, preview_task
+from relief_anything.web.tasks import analyse_task, preview_task, surface_task
 
 # Validation of the uploaded file.
 from relief_anything.web.uploads import slug_of, store_upload
 
 router = APIRouter(prefix="/api/uploads")
 RECORD_FILE = "upload.json"  # name of the upload for the downloads
+GZIP_LEVEL = 1  # fast; the level map still shrinks by far more than 90 %
 
 
 def upload_image(services: Services, upload_id: str) -> tuple[Path, str]:
@@ -72,19 +74,22 @@ def checked_request(services: Services, body: ReliefRequestIn):
     return request
 
 
-async def _analyse(services: Services, image: Path, options: AnalyzeOptions) -> dict:
+async def _analyse(
+    services: Services, image: Path, options: AnalyzeOptions, key: tuple | None = None
+) -> dict:
     """Run the analysis in a worker process.
 
     Args:
         services: Running services.
         image: Stored upload.
         options: Choices of the user.
+        key: Newer requests with this key replace waiting ones.
 
     Returns:
         The analysis as JSON data.
     """
     arguments = (services.backends, image, options)
-    return asdict(await services.quick.run(analyse_task, arguments))
+    return asdict(await services.quick.run(analyse_task, arguments, key))
 
 
 @router.post("", status_code=201)
@@ -135,12 +140,33 @@ async def repeat_analysis(request: Request, upload_id: str, body: AnalysisIn) ->
     """
     services = services_of(request)
     image, _ = upload_image(services, upload_id)
-    return {"analysis": await _analyse(services, image, body.to_contract())}
+    key = (upload_id, "analysis")
+    return {"analysis": await _analyse(services, image, body.to_contract(), key)}
+
+
+async def _draw(request: Request, upload_id: str, body: PreviewIn, task) -> bytes:
+    """Run a picture task of one variant in a warm worker.
+
+    Args:
+        request: Current request.
+        upload_id: Stored upload.
+        body: Settings and variant.
+        task: preview_task or surface_task.
+
+    Returns:
+        The bytes made by the task.
+    """
+    services = services_of(request)
+    image, _ = upload_image(services, upload_id)
+    relief = checked_request(services, body.request)
+    arguments = (services.backends, image, relief, body.variant)
+    # A newer request of the same upload replaces a waiting one.
+    return await services.quick.run(task, arguments, (upload_id, task.__name__))
 
 
 @router.post("/{upload_id}/preview")
 async def preview(request: Request, upload_id: str, body: PreviewIn) -> Response:
-    """Draw the top view of one variant.
+    """Draw the top view of one variant, for browsers without 3D.
 
     Args:
         request: Current request.
@@ -150,13 +176,28 @@ async def preview(request: Request, upload_id: str, body: PreviewIn) -> Response
     Returns:
         PNG image.
     """
-    services = services_of(request)
-    image, _ = upload_image(services, upload_id)
-    relief = checked_request(services, body.request)
-    # Previews run in their own limited processes.
-    arguments = (services.backends, image, relief, body.variant)
-    picture = await services.quick.run(preview_task, arguments)
+    picture = await _draw(request, upload_id, body, preview_task)
     return Response(picture, media_type="image/png")
+
+
+@router.post("/{upload_id}/surface")
+async def surface(request: Request, upload_id: str, body: PreviewIn) -> Response:
+    """Deliver the height picture of one variant for the live 3D view.
+
+    Args:
+        request: Current request.
+        upload_id: Stored upload.
+        body: Settings and variant.
+
+    Returns:
+        Binary surface, gzip-compressed when the client accepts it.
+    """
+    content = await _draw(request, upload_id, body, surface_task)
+    headers = {"Vary": "Accept-Encoding"}
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        content = await run_in_threadpool(gzip.compress, content, GZIP_LEVEL)
+        headers["Content-Encoding"] = "gzip"
+    return Response(content, media_type="application/octet-stream", headers=headers)
 
 
 @router.delete("/{upload_id}", status_code=204)

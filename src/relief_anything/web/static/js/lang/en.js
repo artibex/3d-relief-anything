@@ -186,6 +186,7 @@ export default {
   error_internal_error: "Internal error.",
   error_engine_unavailable: "Image processing is not installed.",
   error_forbidden_origin: "The request was refused for safety. Please reload the page.",
+  error_superseded: "Replaced by a newer request.",
   error_server_restarted: "The server was restarted. Please create the files again.",
   error_job_not_finished: "The job is not finished yet.",
 };
