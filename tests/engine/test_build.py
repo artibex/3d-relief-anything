@@ -220,7 +220,7 @@ def test_parts_equal_the_layer_solid(badge_png):
     Args:
         badge_png: Logo.
     """
-    common = {"parts_layer_mm": 0.12, "texture": False}
+    common = {"parts_layer_mm": 0.12, "texture_mm": 0.0}
     layered, request = build(badge_png, "swap", **common)
     split, _ = build(badge_png, "parts", **common)
     # one body for every palette colour
@@ -237,7 +237,7 @@ def test_user_order_and_filaments_are_respected(badge_png):
         type(c)(c.source_rgb, colour, c.area_share, c.two_colour_group)
         for c, colour in zip(palette, ("#FFFF00", "#202020", "#FFFFFF"),
                              strict=True))
-    model, _ = build(badge_png, "swap", palette=edited, texture=False)
+    model, _ = build(badge_png, "swap", palette=edited, texture_mm=0.0)
     # edited colours must not break the geometry
     assert_printable(model)
     assert [f.hex for f in model.filaments] == [c.filament_hex for c in edited]
@@ -330,7 +330,7 @@ def test_backing_shapes_and_frame(badge_png, shape):
         shape: Outline shape.
     """
     model, _ = build(badge_png, "swap", outline=shape, frame_mm=3.0,
-                     margin_mm=2.0, texture=False)
+                     margin_mm=2.0, texture_mm=0.0)
     assert_printable(model)
     width, depth, height = model.plates[0].size_mm
     # the requested size is the long side
@@ -412,7 +412,7 @@ def test_texture_only_on_shaded_top_colour(tmp_path, badge_png):
     assert low[:, 2].min() >= flat_top - 1e-3, "never below the band start"
     # same plate with the texture switched off
     smooth, _ = build(path, "swap", background="keep", outline="rectangle",
-                      texture=False)
+                      texture_mm=0.0)
     assert smooth.plates[0].size_mm[2] == pytest.approx(flat_top, abs=1e-3)
 
 

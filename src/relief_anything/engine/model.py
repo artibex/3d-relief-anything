@@ -10,6 +10,7 @@ import numpy as np  # level maps
 from manifold3d import Manifold  # solids
 
 from relief_anything.contracts import MeshPart, PlateModel, ReliefError
+from relief_anything.engine import settings  # texture minimum
 from relief_anything.engine.levels import HeightPlan
 from relief_anything.engine.meshfix import finished_mesh, solid_arrays
 
@@ -36,7 +37,7 @@ class GeometryTask:
     maps: PlateMaps  # 2D description
     plan: HeightPlan  # heights and filaments
     variant: str  # "two", "swap" or "parts"
-    texture: bool  # shading relief wanted
+    texture_mm: float  # height of the shading relief, 0 = flat
     workers: int = 1  # cores for this plate
 
 
@@ -68,7 +69,7 @@ def skin_grid(task: GeometryTask, levels: np.ndarray,
     Returns:
         TextureGrid or None.
     """
-    if not task.texture:  # switched off by the user
+    if task.texture_mm <= settings.TEXTURE_MIN_MM:  # switched off
         return None
     maps = task.maps  # 2D description
     area = maps.textured & (levels == task.plan.top_level)  # top only
@@ -76,7 +77,7 @@ def skin_grid(task: GeometryTask, levels: np.ndarray,
     if height_map is None:  # evenly coloured: stays flat
         return None
     return texture_grid(height_map, area, maps.px_mm, maps.long_side_mm,
-                        origin)
+                        origin, task.texture_mm)
 
 
 def part_solids(masks: list, regions: list, plan: HeightPlan,

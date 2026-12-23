@@ -83,7 +83,7 @@ def build_variant(path, request: ReliefRequest, variant: str,
         plan = height_plan(job.scheme, used, engraved, request, layer)
         progress(0.45, "model")  # geometry is the long part
         models = run(build_plate, [
-            GeometryTask(maps, plan, variant, request.texture, share)
+            GeometryTask(maps, plan, variant, request.texture_mm, share)
             for maps in plates])
     progress(1.0, "done")
     dropped = len(used) < len(set(job.scheme.class_of_colour[
