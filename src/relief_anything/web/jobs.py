@@ -55,6 +55,7 @@ class Job:
     request: ReliefRequest | None = None
     # Set when the job folder has been filled.
     image_path: Path | None = None
+    notes: tuple[str, ...] = ()  # warnings known before the build
     cancel_requested: threading.Event = field(default_factory=threading.Event)
     # Set once the outcome is recorded.
     finished: threading.Event = field(default_factory=threading.Event)
@@ -151,13 +152,20 @@ class JobManager:
                 # The client may try again shortly.
                 raise ApiError("queue_full", retry_after=30)
 
-    def submit(self, image_path: Path, slug: str, request: ReliefRequest) -> Job:
+    def submit(
+        self,
+        image_path: Path,
+        slug: str,
+        request: ReliefRequest,
+        notes: tuple[str, ...] = (),
+    ) -> Job:
         """Queue a build of a stored image.
 
         Args:
             image_path: Image of an upload.
             slug: Harmless image name.
             request: Choices of the user.
+            notes: Warnings the finished job reports first.
 
         Returns:
             The queued job.
@@ -171,7 +179,12 @@ class JobManager:
         own_image = folder / f"input{image_path.suffix}"
         shutil.copyfile(image_path, own_image)
         job = Job(
-            job_id, slug, folder=folder, request=request, image_path=own_image
+            job_id,
+            slug,
+            folder=folder,
+            request=request,
+            image_path=own_image,
+            notes=notes,
         )
         job.save()
         # Register and wake one worker.
@@ -371,7 +384,7 @@ class JobManager:
             job.state, job.error = "failed", "internal_error"
         else:
             job.files = outcome["files"]
-            job.warnings = outcome["warnings"]
+            job.warnings = list(dict.fromkeys([*job.notes, *outcome["warnings"]]))
             # Files and warnings appear together.
             job.state, job.progress, job.step = "done", 1.0, "done"
         job.save()

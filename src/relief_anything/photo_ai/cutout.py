@@ -104,15 +104,19 @@ def write_cut_out(
         return ("already_transparent",)
     if not model_path or not Path(model_path).is_file():
         raise ReliefError("ai_unavailable", "no model file")
+    # Before the model is loaded, because that is what needs the memory.
     check_memory(memory_mb)
     progress(0.15, "subject_model")
     rgb = rgba[..., :3]
+    # Pieces are dropped first, so they cannot lift the share over the limit.
     mask = drop_stray_parts(_predict(Path(model_path), rgb, threads))
     if float((mask >= MATERIAL).mean()) < MIN_SUBJECT_SHARE:
         return ("no_subject_found",)
+    # Colours are cleaned only for a mask that is used.
     progress(0.85, "subject_edges")
     colours = clean_colours(rgb, mask)
     alpha = np.rint(mask * 255.0).astype(np.uint8)
+    # The write is the last step, so a failed run leaves no file.
     progress(0.95, "subject_write")
     _write_png(target, np.dstack([colours, alpha]))
     return ()

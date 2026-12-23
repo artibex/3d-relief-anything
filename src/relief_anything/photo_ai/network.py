@@ -33,6 +33,7 @@ def run_failure(error: Exception) -> Exception:
     text = str(error).lower()
     if isinstance(error, MemoryError) or any(part in text for part in ALLOCATION_TEXTS):
         return ReliefError("not_enough_memory", "the model run could not allocate")
+    # Everything else keeps its type and is handled by the caller.
     return error
 
 

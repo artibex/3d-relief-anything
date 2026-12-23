@@ -97,6 +97,7 @@ def _droppable_cache_bytes(root: Path) -> int:
         name, _, value = line.partition(" ")
         if name == "inactive_file" and value.isdigit():
             return int(value)
+    # cgroup v1 or a host without control groups has no such line.
     return 0
 
 

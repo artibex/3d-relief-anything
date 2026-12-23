@@ -46,6 +46,7 @@ def drop_stray_parts(mask: np.ndarray) -> np.ndarray:
     areas = stats[1:, cv2.CC_STAT_AREA]
     stray = np.flatnonzero(areas < MIN_PART_SHARE * areas.max()) + 1
     if not stray.size:
+        # The common case: nothing is far smaller than the main piece.
         return mask
     dropped = np.isin(labels, stray)
     reach = np.ones((2 * EDGE_REACH_PX + 1,) * 2, np.uint8)
@@ -77,6 +78,7 @@ def _fuse(
     box = (window, window)
     blurred_alpha = cv2.blur(alpha, box)[:, :, None]
     near_front = cv2.blur(front * alpha, box) / (blurred_alpha + TINY)
+    # Local mean of the colours that the mask calls background.
     near_back = cv2.blur(back * (1 - alpha), box) / ((1 - blurred_alpha) + TINY)
     # What the pixel adds beyond the local mix belongs to the foreground.
     detail = image - alpha * near_front - (1 - alpha) * near_back
@@ -99,6 +101,7 @@ def repaint_rim(colours: np.ndarray, material: np.ndarray) -> np.ndarray:
     rim = max(MIN_RIM_PX, round(max(material.shape) / RIM_DIVISOR))
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rim + 1,) * 2)
     core = cv2.erode(material.astype(np.uint8), disc).astype(bool)
+    # A subject thinner than the rim has no inside to copy from.
     if not core.any():
         return colours
     distance, nearest = ndi.distance_transform_edt(~core, return_indices=True)
@@ -125,7 +128,9 @@ def clean_colours(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
     image = rgb.astype(np.float32) / 255.0
     alpha = mask[:, :, None].astype(np.float32)
     front, back = _fuse(image, image, image, alpha, COARSE_BLUR_PX)
+    # A small window afterwards restores the detail near the edge.
     front, _ = _fuse(image, front, back, alpha, FINE_BLUR_PX)
     colours = np.rint(front * 255.0).astype(np.uint8)
     material = mask >= MATERIAL
+    # Rim first, so the outside is filled with the repainted colours.
     return fill_outside(repaint_rim(colours, material), material)

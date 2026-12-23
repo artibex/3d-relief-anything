@@ -48,6 +48,7 @@ def _fault(fault: str) -> None:
     if fault == "error":
         raise ReliefError("not_enough_memory", SECRET_PATH)
     if fault == "bug":
+        # An unexpected error with a path that must not leak.
         raise RuntimeError(f"failed in {SECRET_PATH}")
     if fault == "memory":
         # Touch the pages so that the resident size really grows.
@@ -55,6 +56,7 @@ def _fault(fault: str) -> None:
         while True:
             hoard.append(np.ones(8_000_000))
             time.sleep(0.02)
+    # Only the time limit or a cancel end this run.
     if fault == "hang":
         time.sleep(600)
 
@@ -87,9 +89,11 @@ def cut_out(
     progress(0.15, "subject_model")
     time.sleep(float(os.environ.get("FAKE_PHOTO_AI_DELAY", "0")))
     fault = os.environ.get("FAKE_PHOTO_AI_FAULT", "")
+    # Faults strike after the progress, like a failing model.
     _fault(fault)
     if fault == "no_subject":
         return ("no_subject_found",)
+    # Decode exactly as the fake engine will.
     pixels = load_image(source)
     height, width = pixels.shape[:2]
     rows, columns = np.ogrid[:height, :width]
@@ -98,4 +102,5 @@ def cut_out(
     down = (rows - height / 2) / (height * 0.3)
     pixels[..., 3] = np.where(across**2 + down**2 <= 1, pixels[..., 3], 0)
     Image.fromarray(pixels).save(target, "PNG")
+    # Success has no warnings.
     return ()

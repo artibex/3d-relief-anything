@@ -9,7 +9,11 @@ from fastapi.responses import FileResponse  # downloads
 
 from relief_anything.web.errors import ApiError
 from relief_anything.web.jobs import Job
-from relief_anything.web.routes_uploads import checked_request, upload_image
+from relief_anything.web.routes_uploads import (
+    checked_request,
+    engine_input,
+    upload_image,
+)
 
 # Validated body of a new job.
 from relief_anything.web.schemas import JobIn
@@ -56,10 +60,12 @@ def create_job(request: Request, body: JobIn) -> dict:
     services = services_of(request)
     image, name = upload_image(services, body.upload_id)
     relief = checked_request(services, body.request)
+    # For the subject the job copies and reads the stored cut-out.
+    image, relief, warnings = engine_input(services, image, relief)
     # Refuse early, before anything is copied.
     services.jobs.check_capacity()
     services.ensure_space()
-    job = services.jobs.submit(image, name, relief)
+    job = services.jobs.submit(image, name, relief, warnings)
     return services.jobs.describe(job)
 
 
