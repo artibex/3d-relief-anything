@@ -61,13 +61,14 @@ def shading_height_map(lightness: np.ndarray,
 
 
 def texture_heights(height_map: np.ndarray, area: np.ndarray,
-                    px_mm: float) -> np.ndarray:
+                    px_mm: float, texture_mm: float) -> np.ndarray:
     """Extra height in millimetres for every pixel.
 
     Args:
         height_map: Relative height 0..1.
         area: Textured pixels.
         px_mm: Pixel pitch.
+        texture_mm: Largest extra height.
 
     Returns:
         Float32 field from the minimum to the maximum texture height.
@@ -78,12 +79,13 @@ def texture_heights(height_map: np.ndarray, area: np.ndarray,
     bottom = cv2.GaussianBlur(weight, (0, 0), sigma)  # coverage
     smooth = top / np.maximum(bottom, 1e-4)  # normalised convolution
     unit = normalise(smooth, area) * weight  # zero outside the area
-    span = settings.TEXTURE_MM - settings.TEXTURE_MIN_MM  # usable range
+    span = texture_mm - settings.TEXTURE_MIN_MM  # usable range
     return settings.TEXTURE_MIN_MM + span * unit
 
 
 def texture_grid(height_map: np.ndarray, area: np.ndarray, px_mm: float,
-                 long_side_mm: float, origin: np.ndarray) -> TextureGrid:
+                 long_side_mm: float, origin: np.ndarray,
+                 texture_mm: float) -> TextureGrid:
     """Sample the texture on the vertex grid of the skin.
 
     Args:
@@ -92,11 +94,12 @@ def texture_grid(height_map: np.ndarray, area: np.ndarray, px_mm: float,
         px_mm: Pixel pitch.
         long_side_mm: Long side of the plate.
         origin: Model origin in image millimetres (lower left).
+        texture_mm: Largest extra height.
 
     Returns:
         TextureGrid in model coordinates.
     """
-    field = texture_heights(height_map, area, px_mm)  # per pixel
+    field = texture_heights(height_map, area, px_mm, texture_mm)
     pitch = max(settings.TEXTURE_GRID_MM,
                 long_side_mm / settings.TEXTURE_MAX_CELLS)  # vertex pitch
     rows, cols = field.shape  # image size
