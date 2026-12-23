@@ -94,10 +94,27 @@ class ReliefRequest:
     frame_mm: float = 0.0  # raised rim in the top colour, 0 = none
     base_mm: float = 2.0  # thickness of the base plate
     min_feature_mm: float = 0.45  # thinnest printable line
-    texture: bool = True  # shading relief inside the top colour
+    texture_mm: float = 0.6  # shading relief in the top colour, 0 = flat
+    relief_scale: float = 1.0  # colour band thickness, 1 to 3 times normal
     first_layer_mm: float = 0.2
     layer_mm: float = 0.12  # layer variants "two" and "swap"
     parts_layer_mm: float = 0.2  # variant "parts"
+
+
+@dataclass(frozen=True, eq=False)
+class SurfacePreview:
+    """Height picture of one plate for the live 3D view, without a mesh.
+
+    Height of a pixel in mm: ``tops_mm[level] + texture / 255 * texture_mm``.
+    """
+
+    levels: np.ndarray  # (H, W) uint8 level ids, 255 = outside the plate
+    texture: np.ndarray  # (H, W) uint8 shading, 0 = flat
+    tops_mm: tuple[float, ...]  # flat top per level, ascending
+    level_filaments: tuple[int, ...]  # filament index per level
+    filament_hexes: tuple[str, ...]  # "#RRGGBB", base first
+    size_mm: tuple[float, float]  # width and height of the picture
+    notes: tuple[str, ...] = ()  # stable warning codes
 
 
 @dataclass(frozen=True)
