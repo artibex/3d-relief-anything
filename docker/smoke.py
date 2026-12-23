@@ -133,7 +133,7 @@ def build(base: str, upload_id: str, relief: dict) -> dict:
 
 
 def check_downloads(base: str, job: dict) -> None:
-    """Fetch every file, the archive and a 3D model.
+    """Fetch every file and the archive.
 
     Args:
         base: Server address.
@@ -154,9 +154,6 @@ def check_downloads(base: str, job: dict) -> None:
     status, content = call(base, f"{prefix}/archive")
     names = zipfile.ZipFile(io.BytesIO(content)).namelist() if status == 200 else []
     expect(len(names) == len(job["files"]), "archive holds every file", names)
-    # Any variant with a model proves the 3D route.
-    status, content = call(base, f"{prefix}/model/{job['models'][0]}")
-    expect(content.startswith(b"RLF1"), "3D model", status)
 
 
 def main(base: str, image: Path) -> int:
@@ -187,6 +184,10 @@ def main(base: str, image: Path) -> int:
         path = f"api/uploads/{uploaded['id']}/preview"
         status, picture = call(base, path, body, headers)
         expect(picture.startswith(b"\x89PNG"), f"preview {variant}", picture)
+        # The live 3D view reads the same request from its own route.
+        path = f"api/uploads/{uploaded['id']}/surface"
+        status, surface = call(base, path, body, headers)
+        expect(surface.startswith(b"RLS1"), f"3D surface {variant}", surface)
     # All three variants are built in one job.
     job = build(base, uploaded["id"], relief)
     expect(job["state"] == "done", "build finished", job)

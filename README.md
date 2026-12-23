@@ -4,6 +4,8 @@ Turn logos, coats of arms, signs, icons and photos into multi-colour 3D print
 reliefs. A self-hosted web app in one container: no AI, no cloud, no calls to
 other servers. ([Deutsch](#deutsch))
 
+![The workspace: live 3D model, colours and download](docs/images/workspace.png)
+
 ## Quick start
 
 ```sh
@@ -111,7 +113,7 @@ Environment variables; with compose put them into a `.env` file next to
 | `RELIEF_RETENTION_HOURS` | `24` | uploads and results are deleted after this |
 | `RELIEF_DATA_MAX_MB` | `2048` | size of the data folder; the oldest go first |
 | `RELIEF_CLEANUP_INTERVAL_S` | `300` | how often old data is removed |
-| `RELIEF_RATE_PER_MINUTE` | `90` | changing requests per client; reading ten times as many |
+| `RELIEF_RATE_PER_MINUTE` | `90` | changing requests per client; live previews eight times, reading ten times as many |
 | `RELIEF_TRUSTED_PROXIES` | empty | addresses or networks whose `X-Forwarded-*` headers count |
 | `RELIEF_ALLOWED_ORIGINS` | empty | extra origins that may send changing requests |
 
@@ -143,7 +145,8 @@ same output.
   until it is deleted.
 * SVG files that reference other files (`href`, `url()`, entities) are refused;
   the container has the DejaVu fonts only, so convert text to paths.
-* The 3D view shows a simplified model; the downloads have the full detail.
+* The live 3D view works with a reduced resolution, so fine lines and engravings
+  can differ slightly; the downloads have the full detail.
 * Large sizes, several sizes or many colours need more time and memory. Plan
   4 GB for the container.
 
@@ -186,9 +189,11 @@ Aus Logos, Wappen, Schildern, Symbolen und Fotos werden farbige Reliefs für den
 3D-Drucker. Alles läuft auf dem eigenen Rechner, ohne KI und ohne fremde Server.
 
 Start: die Befehle oben unter *Quick start* ausführen (`make up` startet,
-`make down` beendet) und `http://127.0.0.1:8000` öffnen. Dann: **1.** Bild wählen, **2.** Farben und
-Größe prüfen, **3.** herunterladen. Die Oberfläche gibt es auf Deutsch, mit
-großer Schrift, hohem Kontrast und Bedienung per Tastatur.
+`make down` beendet) und `http://127.0.0.1:8000` öffnen. Bild oder Beispiel
+wählen: Das 3D-Modell erscheint sofort und lässt sich mit Reglern anpassen
+(Größe, Anzahl Farben, Höhe, Rand, Rahmen). *Druckdateien erzeugen* baut alle
+drei Versionen. Die Oberfläche gibt es auf Deutsch, mit großer Schrift, hohem
+Kontrast und Bedienung per Tastatur.
 
 * **2 Farben:** Grundplatte und eine Relieffarbe, nur ein Filamentwechsel.
 * **X Farben – wenige Wechsel:** jede Farbe hat ihre Höhe, ein Wechsel je Farbe.
