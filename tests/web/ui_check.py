@@ -10,19 +10,14 @@ fallback without WebGL, and writes screenshots into DIR.
 from __future__ import annotations
 
 import argparse  # output folder and browser path
-import socket  # free port
-import subprocess  # server process
 import sys  # interpreter and exit status
 import tempfile  # server data
-import time  # server start and timings
-import urllib.request  # server start
 from pathlib import Path  # screenshots
 
 from playwright.sync_api import sync_playwright  # browser
 from ui_audit import AUDIT, COVERED, HEIGHTS, MAIN_VISIBLE
-from ui_extra import BUILD_TIMEOUT_MS, measure, without_webgl
+from ui_extra import BUILD_TIMEOUT_MS, measure, start_server, without_webgl
 
-SERVER = Path(__file__).parent / "fake_server.py"  # app with fakes
 MAX_TABS = 120  # keyboard walk before giving up
 GPU = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
 # The model is current and more answers than n have arrived.
@@ -38,30 +33,16 @@ VIEWS = {
 }
 
 
-def start_server(data_dir: Path) -> tuple[subprocess.Popen, str]:
-    """Run the fake server on a free port.
+def number(text: str) -> float:
+    """Read a value as the German page writes it.
 
     Args:
-        data_dir: Data folder.
+        text: Content of a value field.
 
     Returns:
-        (process, base URL).
+        The number.
     """
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    # The server runs like a user would run it.
-    command = [sys.executable, str(SERVER), "--port", str(port)]
-    process = subprocess.Popen([*command, "--data-dir", str(data_dir)])  # noqa: S603
-    url = f"http://127.0.0.1:{port}/"
-    for _ in range(100):
-        try:
-            urllib.request.urlopen(f"{url}api/health", timeout=1)  # noqa: S310
-            return process, url
-        except OSError:
-            time.sleep(0.1)
-    process.kill()
-    raise RuntimeError("server did not start")
+    return float(text.replace(",", "."))
 
 
 class Run:
@@ -87,6 +68,7 @@ class Run:
         page.on("console", self._on_console)
         page.on("pageerror", lambda error: self.errors.append(str(error)))
         page.on("response", self._on_response)
+        # Lets the walk check what the server was asked.
         page.on("request", self._on_request)
 
     def _on_request(self, request) -> None:
@@ -141,6 +123,7 @@ class Run:
         self.page.wait_for_timeout(300)
         audit = self.page.evaluate(AUDIT)
         self.lowest = min(self.lowest, audit["lowest"])
+        # Worst value of all states.
         self.smallest = min(self.smallest, audit["smallest"])
         for text in audit["problems"] + audit["small"]:
             self.findings.append(f"{step}: {text}")
@@ -185,6 +168,7 @@ class Run:
             covered = self.page.evaluate(COVERED)
             if covered and covered not in self.findings:
                 self.findings.append(covered)
+        # The walk would otherwise loop for ever.
         raise AssertionError(f"not reachable by keyboard: {selector}")
 
     def press(self, key: str, times: int = 1) -> None:
@@ -241,10 +225,12 @@ class Run:
         page = self.page
         page.goto(url)
         page.wait_for_selector("body[data-ready]")
+        # The start page before any input.
         self.check("1-start")
         self.tab_to('[data-example="coat-of-arms"]')
         self.press("Enter")
         page.wait_for_selector("#workspace:not([hidden])")
+        # Wait for the first model.
         self.settle(0)
         self.check("2-workspace")
         self.check_main("workspace")
@@ -258,21 +244,25 @@ class Run:
         page = self.page
         self.tab_to("#size")
         before, picture = self.surfaces_done(), page.inner_text("#size-info")
+        # Ten steps of one millimetre.
         self.press("ArrowRight", 10)
         self.settle(before)
         assert self.surfaces[-1]["long_sides_mm"] == [170], self.surfaces[-1]
         assert page.input_value("#size-value") == "170"
+        # The answer changed the size shown on the model.
         assert page.inner_text("#size-info") != picture, "size did not reach the model"
         assert page.get_attribute("#size", "aria-valuetext") == "170 Millimeter"
         self.check_main("size slider")
         self.tab_to("#height")
+        # State before the change.
         before, shot = self.surfaces_done(), self.model_picture()
-        height = float(page.input_value("#height-value"))
+        height = number(page.input_value("#height-value"))
         # The height is computed in the browser, before any answer.
         self.press("ArrowRight", 8)
-        assert float(page.input_value("#height-value")) > height
+        assert number(page.input_value("#height-value")) > height
         page.wait_for_timeout(100)
         assert self.model_picture() != shot, "relief height did not change the model"
+        # The server then confirms the estimate.
         self.settle(before)
         assert self.surfaces[-1]["relief_scale"] > 1.5, self.surfaces[-1]
         self.check("2-sliders")
@@ -287,6 +277,7 @@ class Run:
         page = self.page
         scale = self.surfaces[-1]["relief_scale"]
         before = self.surfaces_done()
+        # Undo the last slider change.
         self.press("Control+z")
         self.settle(before)
         assert self.surfaces[-1]["relief_scale"] < scale, "undo changed nothing"
@@ -301,22 +292,27 @@ class Run:
         page = self.page
         self.tab_to("#view-swap")
         before = self.surfaces_done()
+        # Next radio button of the switch.
         self.press("ArrowRight")
         self.settle(before)
         assert page.is_checked("#view-parts")
         self.check("3-parts")
+        # Turn, tilt and zoom without a mouse.
         self.tab_to("#viewer-canvas")
         view = page.get_attribute("#viewer-canvas", "data-view")
         for key in ("ArrowRight", "ArrowDown", "+"):
             self.press(key)
+        # Drawing happens in the next frame.
         page.wait_for_timeout(200)
         assert page.get_attribute("#viewer-canvas", "data-view") != view
         self.tab_to("#view-reset")
         self.press("Enter")
+        # Colours before editing.
         count = page.locator("#colour-list > li").count()
         self.tab_to("#colour-list button")
         self.press("Enter")
         page.wait_for_selector("#colour-options:not([hidden])")
+        # Reorder the opened colour.
         self.tab_to("#colour-up")
         self.press("Enter")
         # The focus stays with the moved colour's buttons.
@@ -324,14 +320,17 @@ class Run:
         assert focused in ("colour-up", "colour-down"), focused
         self.check("3-colours")
         self.check_main("colour options")
+        # Two colours cannot be merged further.
         if count > 2:
             self.tab_to("#colour-merge")
             self.press("Enter")
             assert page.locator("#colour-list > li").count() == count - 1
+        # Let the model catch up.
         self.settle()
         self.tab_to("#more summary")
         self.press("Enter")
         self.check("3-more")
+        # Opening "more" must not move the button away.
         self.check_main("more")
 
     def build_and_download(self) -> None:
@@ -343,14 +342,17 @@ class Run:
         page = self.page
         self.tab_to("#start-build")
         self.press("Enter")
+        # A fast build may be done already.
         page.wait_for_selector("#progress-box:not([hidden]), #result:not([hidden])")
         self.check_main("building")
         page.wait_for_selector("#result:not([hidden])", timeout=BUILD_TIMEOUT_MS)
         page.wait_for_function("() => document.activeElement?.id === 'result-heading'")
+        # Picture of the download area.
         self.check("4-download")
         self.check_main("download")
         for selector in ("#download-best", "#download-all"):
             self.tab_to(selector)
+            # Keyboard download.
             with page.expect_download() as download:
                 self.press("Enter")
             name = download.value.suggested_filename
@@ -365,10 +367,12 @@ class Run:
         page = self.page
         page.click("#language")
         button = page.inner_text("#start-build")
+        # The button text follows the language.
         assert button in ("Make print files", "Make them again"), button
         assert page.inner_text("label[for=size]") == "Size"
         self.settle()
         self.check("5-english")
+        # Switch back to German.
         page.click("#language")
         assert page.inner_text("label[for=size]") == "Größe"
 
@@ -384,6 +388,7 @@ class Run:
         self.open_example(url)
         self.use_sliders()
         self.use_undo()
+        # Then variant, camera and colours.
         self.use_views_and_colours()
         self.build_and_download()
         self.switch_language()
@@ -426,6 +431,7 @@ def one_pass(browser, name: str, url: str, out: Path) -> bool:
         run.page.screenshot(path=out / f"{name}-failed.png")
         raise
     page_height, column_height = run.heights()
+    # One summary line per viewport.
     print(
         f"{name}: contrast >= {run.lowest:.1f}, text >= {run.smallest:.1f} px, "
         f"page height {page_height} px (controls {column_height} px), "
@@ -434,6 +440,7 @@ def one_pass(browser, name: str, url: str, out: Path) -> bool:
     for line in run.findings + run.errors:
         print(f"  {line}")
     context.close()
+    # Anything found fails the run.
     return bool(run.findings or run.errors)
 
 
@@ -446,10 +453,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="browser check of the interface")
     parser.add_argument("--out", type=Path, required=True, help="screenshot folder")
     parser.add_argument("--chromium", help="path of an installed Chromium")
+    # Both switches change what is checked.
     parser.add_argument("--url", help="check a running server instead of the fakes")
     parser.add_argument("--measure", action="store_true", help="time the sliders")
     parser.add_argument("--view", choices=VIEWS, action="append", help="only these")
     arguments = parser.parse_args()
+    # Screenshots go where the caller wants.
     arguments.out.mkdir(parents=True, exist_ok=True)
     launch = {"executable_path": arguments.chromium} if arguments.chromium else {}
     failed = False
@@ -462,10 +471,12 @@ def main() -> int:
             browser = playwright.chromium.launch(**launch, args=GPU)
             for name in arguments.view or VIEWS:
                 failed = one_pass(browser, name, url, arguments.out) or failed
+            # Timing runs in its own page.
             if arguments.measure:
                 page = browser.new_page(locale="de-DE")
                 measure(Run(page, "measure", arguments.out), url)
             browser.close()
+            # Separate browser without 3D.
             errors = without_webgl(playwright.chromium, launch, url, arguments.out)
             print(f"without WebGL: {len(errors)} errors {errors}")
             failed = failed or bool(errors)

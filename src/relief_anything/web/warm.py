@@ -32,6 +32,8 @@ from relief_anything.web.processes import (
     run_task,
     watch_parent,
 )
+
+# Limits of the previews.
 from relief_anything.web.settings import Settings
 
 MAX_CALLS = 200  # a worker is replaced afterwards, so nothing piles up
@@ -72,11 +74,13 @@ def _warm_main(connection, parent_pid: int, limits: Limits, threads: int) -> Non
     watch_parent(parent_pid, True)
     backstop = replace(limits, memory_mb=limits.memory_mb * ADDRESS_BACKSTOP)
     apply_limits(backstop, threads)
+    # One call after the other until the server closes the pipe.
     while True:
         try:
             payload = connection.recv_bytes()
         except (EOFError, OSError):
             return
+        # Quick tasks have no progress bar.
         connection.send(run_task(payload, _ignore_progress))
 
 
@@ -96,6 +100,7 @@ class WarmWorker:
         context = multiprocessing.get_context("spawn")
         self.limits = limits
         self.connection, worker_end = context.Pipe()
+        # Everything the child needs to guard itself.
         arguments = (worker_end, os.getpid(), limits, threads)
         self.process = context.Process(target=_warm_main, args=arguments)
         self.process.start()
@@ -121,6 +126,7 @@ class WarmWorker:
         try:
             self.connection.send_bytes(pickle.dumps((target, args)))
             self._await_answer(stop)
+            # Either a result or a coded failure.
             return self.connection.recv()
         except (EOFError, OSError):
             raise ReliefError(self._death_code()) from None
@@ -145,12 +151,14 @@ class WarmWorker:
             if stop.is_set():
                 raise ReliefError("cancelled")
             if time.monotonic() > deadline:
+                # The caller discards the stuck worker.
                 raise ReliefError("time_limit")
             # A vanished process will never answer.
             if not self.process.is_alive() and not self.connection.poll():
                 raise ReliefError(self._death_code())
             if time.monotonic() < next_memory_check:
                 continue
+            # Reading the process tree is not free.
             next_memory_check = time.monotonic() + MEMORY_CHECK_SECONDS
             if self.memory_mb() > self.limits.memory_mb:
                 raise ReliefError("memory_limit")
@@ -264,10 +272,12 @@ class PreviewPool:
         with self.lock:
             for other in self.tickets:
                 if key is not None and other.key == key and not other.started:
+                    # Its thread will answer "superseded" at once.
                     other.superseded = True
             live = sum(1 for other in self.tickets if not other.superseded)
             if live >= self.capacity:
                 raise ApiError("busy", retry_after=BUSY_RETRY_SECONDS)
+            # Remembered until the call has ended.
             ticket = _Ticket(key)
             self.tickets.add(ticket)
         return ticket
@@ -303,6 +313,7 @@ class PreviewPool:
         with self.lock:
             if ticket.superseded:
                 raise ReliefError("superseded")
+            # From now on it can no longer be replaced.
             ticket.started = True
             worker = self.idle.pop() if self.idle else None
         # A worker may have been killed by the system while it was waiting.
@@ -318,6 +329,7 @@ class PreviewPool:
             raise
         self._give_back(worker, outcome)
         if outcome[0] == "error":
+            # Same codes as from a one-off process.
             raise ReliefError(outcome[1], outcome[2])
         return outcome[1]
 
@@ -334,6 +346,7 @@ class PreviewPool:
         worker.calls += 1
         spoiled = outcome[0] == "error" and outcome[1] in SPOILED_CODES
         if spoiled or not worker.is_reusable():
+            # Old or large workers leave.
             worker.close()
             return
         with self.lock:
@@ -348,6 +361,7 @@ class PreviewPool:
         self.stop.set()
         self.executor.shutdown(wait=True, cancel_futures=True)
         with self.lock:
+            # Taken under the lock, closed outside of it.
             workers, self.idle = self.idle, []
         for worker in workers:
             worker.close()

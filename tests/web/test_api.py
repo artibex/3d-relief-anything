@@ -164,6 +164,7 @@ def test_upload_preview_build_and_download(client):
     archive = client.get(f"/api/jobs/{job['job_id']}/archive")
     names = zipfile.ZipFile(io.BytesIO(archive.content)).namelist()
     assert names == [entry["name"] for entry in status["files"]]
+    # A removed job is gone for good.
     assert client.delete(f"/api/jobs/{job['job_id']}").status_code == 204
     assert client.get(f"/api/jobs/{job['job_id']}").status_code == 404
 

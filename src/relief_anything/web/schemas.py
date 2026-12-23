@@ -92,6 +92,7 @@ class ReliefRequestIn(StrictModel):
     texture_mm: Annotated[Millimetres, Field(ge=0, le=1.5)] = 0.6
     relief_scale: Annotated[float, Field(ge=1, le=3, allow_inf_nan=False)] = 1.0
     first_layer_mm: Annotated[Millimetres, Field(ge=0.08, le=0.6)] = 0.2
+    # Thinner layers give finer height steps.
     layer_mm: Annotated[Millimetres, Field(ge=0.04, le=0.4)] = 0.12
     # Layer heights of the two print methods.
     parts_layer_mm: Annotated[Millimetres, Field(ge=0.04, le=0.4)] = 0.2

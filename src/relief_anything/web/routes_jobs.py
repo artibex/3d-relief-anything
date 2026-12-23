@@ -10,6 +10,8 @@ from fastapi.responses import FileResponse  # downloads
 from relief_anything.web.errors import ApiError
 from relief_anything.web.jobs import Job
 from relief_anything.web.routes_uploads import checked_request, upload_image
+
+# Validated body of a new job.
 from relief_anything.web.schemas import JobIn
 from relief_anything.web.services import services_of
 

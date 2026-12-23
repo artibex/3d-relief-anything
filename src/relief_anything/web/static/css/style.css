@@ -267,9 +267,7 @@ footer { margin-top: 1rem; }
   text-align: right;
   font-weight: 700;
   border-color: var(--soft-line);
-  appearance: textfield;
 }
-.slider-value input::-webkit-inner-spin-button { appearance: none; }
 .slider-row { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.25rem; }
 .slider-row .sign { width: 3rem; flex: none; }
 input[type="range"] {

@@ -193,16 +193,19 @@ def preview_surface(path: Path, request, variant: str, max_px: int = 500):
     _fault()
     pixels = load_image(path)
     step = max(1, -(-max(pixels.shape[:2]) // max_px))
+    # Smaller arrays, like the real preview.
     pixels = pixels[::step, ::step]
     palette = request.palette
     sources = np.array([colour.source_rgb for colour in palette])
     distance = pixels[:, :, None, :3].astype(int) - sources
+    # Nearest source colour decides the level.
     levels = (distance**2).sum(axis=3).argmin(axis=2).astype(np.uint8)
     # The two-colour version has only the base and one raised level.
     if variant == "two":
         sides = np.array([colour.two_colour_group == "relief" for colour in palette])
         levels = sides[levels].astype(np.uint8)
         palette = (palette[0], palette[-1])
+    # Transparent pixels lie outside the plate.
     levels[pixels[:, :, 3] <= 128] = 255
     # Bands of five layers, stretched by the relief height.
     band = math.ceil(5 * request.relief_scale - 1e-6) * request.layer_mm
@@ -214,6 +217,7 @@ def preview_surface(path: Path, request, variant: str, max_px: int = 500):
     top_level = levels == len(palette) - 1
     texture = np.where(top_level & (request.texture_mm > 0), ramp, 0)
     height, width = levels.shape
+    # The first size is the one shown.
     long_side = request.long_sides_mm[0]
     scale = long_side / max(width, height)
     return SurfacePreview(

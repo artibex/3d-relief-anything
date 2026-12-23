@@ -67,9 +67,11 @@ export function translatePage(root = document) {
   const other = language === "de" ? ["en", "EN", "English"] : ["de", "DE", "Deutsch"];
   document.querySelectorAll("[data-language]").forEach((button) => {
     const [code, short, name] = other;
+    // Pressing it switches to the offered language.
     Object.assign(button.dataset, { language: code });
     button.lang = code;
     button.textContent = short;
+    // Short text and full name together.
     button.setAttribute("aria-label", `${short}, ${name}`);
   });
 }

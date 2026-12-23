@@ -13,14 +13,21 @@ function clamp(value, { min, max, step }) {
 
 // Numbers as people of the chosen language write them.
 export function formatNumber(value, digits) {
-  return value.toLocaleString(currentLanguage(), { maximumFractionDigits: digits });
+  const format = { maximumFractionDigits: digits, useGrouping: false };
+  return value.toLocaleString(currentLanguage(), format);
+}
+
+// Both decimal signs are accepted; anything else gives NaN.
+function readNumber(text) {
+  const plain = text.trim().replace(",", ".");
+  return plain ? Number(plain) : NaN;
 }
 
 // The number field and its unit together form the large value.
 function valueBox(id, spec) {
   // Exact entry for those who know the number.
   const input = element("input", {
-    type: "number", id: `${id}-value`, className: "slider-number", step: "any",
+    type: "text", inputmode: "decimal", id: `${id}-value`, autocomplete: "off",
     // The label of the range names this field too.
     "aria-label": t("exact_value", { name: spec.label, unit: spec.unit }),
   });
@@ -44,29 +51,33 @@ function signButton(id, sign, label) {
 export function createSlider(spec) {
   const { id, label } = spec;
   const range = element("input", { type: "range", id });
+  // The value can be read and typed.
   const { input, box } = valueBox(id, spec);
   const reset = signButton(`${id}-reset`, "↺", t("reset_one", { name: label }));
   const less = signButton(`${id}-less`, "−", t("decrease", { name: label }));
+  // Plus on the right, minus on the left.
   const more = signButton(`${id}-more`, "+", t("increase", { name: label }));
+  // Name and value in one line, track below.
   const head = element("div", { className: "slider-head" },
     element("label", { for: id, text: label }), box, spec.aside ?? reset);
   const row = element("div", { className: "slider-row" }, less, range, more);
+  // One block per setting.
   const node = element("div", { className: "slider" }, head, row);
   // Bounds may move with the printer or the model.
   const bounds = { min: spec.min, max: spec.max, step: spec.step };
   const shown = (value) => (spec.shown ? spec.shown(value) : value);
+  const written = (value) => formatNumber(shown(value), spec.digits ?? decimals(bounds.step));
 
   // Copy the stored value into every part of the control.
   function refresh(limits = {}) {
     Object.assign(bounds, limits);
     Object.assign(range, { min: bounds.min, max: bounds.max, step: bounds.step });
+    // The stored value drives every part.
     const value = spec.get();
     range.value = String(value);
-    const text = formatNumber(shown(value), spec.digits ?? decimals(bounds.step));
+    const text = written(value);
     // A field being typed into is left alone.
-    if (document.activeElement !== input) {
-      input.value = String(Number(shown(value).toFixed(spec.digits ?? decimals(bounds.step))));
-    }
+    if (document.activeElement !== input) input.value = text;
     // Spoken with the unit, not as a bare number.
     range.setAttribute("aria-valuetext", `${text} ${spec.spokenUnit ?? spec.unit}`);
     reset.disabled = spec.fallback === undefined || value === spec.fallback;
@@ -82,23 +93,25 @@ export function createSlider(spec) {
   const step = (direction) => set(Number(range.value) + direction * bounds.step, true);
   range.addEventListener("input", () => set(Number(range.value), false));
   range.addEventListener("change", () => set(Number(range.value), true));
+  // Buttons move by one step.
   less.addEventListener("click", () => step(-1));
   more.addEventListener("click", () => step(1));
   reset.addEventListener("click", () => {
+    // Skip clamping: the start value is always valid.
     spec.set(spec.fallback, true);
+    // Back to the start value.
     refresh();
     // The button is now disabled, so the focus moves to the track.
     range.focus();
   });
   input.addEventListener("change", () => {
-    const typed = Number(input.value);
+    const typed = readNumber(input.value);
     // An empty or unreadable field shows the old value again.
-    if (input.value !== "" && Number.isFinite(typed)) {
-      set(spec.fromShown ? spec.fromShown(typed) : typed, true);
-    }
-    input.value = String(Number(shown(spec.get()).toFixed(spec.digits ?? decimals(bounds.step))));
+    if (Number.isFinite(typed)) set(spec.fromShown ? spec.fromShown(typed) : typed, true);
+    input.value = written(spec.get());
   });
   input.addEventListener("blur", () => refresh());
+  // Show the start value.
   refresh();
   return { node, refresh, range, input };
 }

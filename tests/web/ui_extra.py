@@ -1,20 +1,51 @@
-"""Extra passes of the browser check: slider timing and the page without WebGL.
+"""Helpers of the browser check: fake server, slider timing, page without WebGL.
 
 Usage: imported by ``ui_check.py``.
 """
 from __future__ import annotations
 
 import os  # load of the machine
+import socket  # free port
 import statistics  # median of the timings
-import time  # timings
+import subprocess  # server process
+import sys  # interpreter of the server
+import time  # server start and timings
+import urllib.request  # server start
 from pathlib import Path  # screenshots
 
+SERVER = Path(__file__).parent / "fake_server.py"  # app with fakes
 BUILD_TIMEOUT_MS = 600_000  # a real build of all variants may take minutes
 MEASUREMENTS = 7  # slider releases per timing
 # True once the page has taken over another model.
 SURFACES_ABOVE = (
     "n => Number(document.getElementById('canvas-box').dataset.surfaces) > n"
 )
+
+
+def start_server(data_dir: Path) -> tuple[subprocess.Popen, str]:
+    """Run the fake server on a free port.
+
+    Args:
+        data_dir: Data folder.
+
+    Returns:
+        (process, base URL).
+    """
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    # The server runs like a user would run it.
+    command = [sys.executable, str(SERVER), "--port", str(port)]
+    process = subprocess.Popen([*command, "--data-dir", str(data_dir)])  # noqa: S603
+    url = f"http://127.0.0.1:{port}/"
+    for _ in range(100):
+        try:
+            urllib.request.urlopen(f"{url}api/health", timeout=1)  # noqa: S310
+            return process, url
+        except OSError:
+            time.sleep(0.1)
+    process.kill()
+    raise RuntimeError("server did not start")
 
 
 def measure(run, url: str) -> None:
@@ -30,10 +61,12 @@ def measure(run, url: str) -> None:
     run.open_example(url)
     page = run.page
     load = os.getloadavg()[0]
+    # One slider that moves the plate size, one its border.
     for selector, label in (("#size", "size"), ("#margin", "border")):
         times = []
         page.focus(selector)
         for _ in range(MEASUREMENTS):
+            # Count the answers so far.
             before = run.surfaces_done()
             started = time.perf_counter()
             page.keyboard.press("ArrowRight")
@@ -42,6 +75,7 @@ def measure(run, url: str) -> None:
                 arg=before,
                 polling="raf",
             )
+            # From key release to the model on the page.
             times.append((time.perf_counter() - started) * 1000)
         print(
             f"slider release -> new model ({label}): median "
@@ -65,6 +99,7 @@ def without_webgl(browser_type, launch: dict, url: str, out: Path) -> list[str]:
     browser = browser_type.launch(**launch, args=["--disable-3d-apis"])
     page = browser.new_page(locale="de-DE", viewport={"width": 1280, "height": 900})
     errors: list[str] = []
+    # A script error would break the downloads.
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
     page.wait_for_selector("body[data-ready]")
@@ -76,15 +111,18 @@ def without_webgl(browser_type, launch: dict, url: str, out: Path) -> list[str]:
     )
     if page.is_visible("#viewer-canvas") or not page.is_visible("#no-webgl"):
         errors.append("fallback not shown")
+    # Remember the picture before the change.
     picture = page.get_attribute("#flat-view", "src")
     page.click("#margin-more")
     page.wait_for_function(
         "old => document.getElementById('flat-view').src !== old", arg=picture
     )
     page.screenshot(path=out / "no-webgl.png")
+    # Building works without 3D as well.
     page.click("#start-build")
     page.wait_for_selector("#result:not([hidden])", timeout=BUILD_TIMEOUT_MS)
     if not page.get_attribute("#download-best", "href").startswith("api/jobs/"):
         errors.append("no recommended download")
+    # Own browser ends here.
     browser.close()
     return errors

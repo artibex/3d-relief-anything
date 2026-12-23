@@ -155,6 +155,7 @@ def build_one(report: ProgressCallback, job: VariantJob) -> BuildResult:
             raise
         return BuildResult(warnings=[f"plate_too_small_{job.variant}"])
     report(1.0, f"{job.variant}:done")
+    # The files of this variant are complete.
     return result
 
 

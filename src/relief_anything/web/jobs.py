@@ -53,6 +53,7 @@ class Job:
     warnings: list = field(default_factory=list)
     folder: Path | None = None
     request: ReliefRequest | None = None
+    # Set when the job folder has been filled.
     image_path: Path | None = None
     cancel_requested: threading.Event = field(default_factory=threading.Event)
     # Set once the outcome is recorded.

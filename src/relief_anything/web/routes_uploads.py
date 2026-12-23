@@ -141,6 +141,7 @@ async def repeat_analysis(request: Request, upload_id: str, body: AnalysisIn) ->
     services = services_of(request)
     image, _ = upload_image(services, upload_id)
     key = (upload_id, "analysis")
+    # Moving the colour slider replaces the waiting analysis.
     return {"analysis": await _analyse(services, image, body.to_contract(), key)}
 
 
@@ -159,6 +160,7 @@ async def _draw(request: Request, upload_id: str, body: PreviewIn, task) -> byte
     services = services_of(request)
     image, _ = upload_image(services, upload_id)
     relief = checked_request(services, body.request)
+    # Everything the spawned worker needs travels with the call.
     arguments = (services.backends, image, relief, body.variant)
     # A newer request of the same upload replaces a waiting one.
     return await services.quick.run(task, arguments, (upload_id, task.__name__))
@@ -195,6 +197,7 @@ async def surface(request: Request, upload_id: str, body: PreviewIn) -> Response
     content = await _draw(request, upload_id, body, surface_task)
     headers = {"Vary": "Accept-Encoding"}
     if "gzip" in request.headers.get("accept-encoding", ""):
+        # Level maps are large but very repetitive.
         content = await run_in_threadpool(gzip.compress, content, GZIP_LEVEL)
         headers["Content-Encoding"] = "gzip"
     return Response(content, media_type="application/octet-stream", headers=headers)

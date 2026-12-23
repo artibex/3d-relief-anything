@@ -147,6 +147,7 @@ class GuardMiddleware:
         changing = scope["method"] not in security.SAFE_METHODS
         limiter = self.changes if changing else self.reads
         if LIVE_PATH.fullmatch(scope["path"]):
+            # Sliders send many requests to these routes.
             limiter = self.live
         # The page and its files are exempt, the API is not.
         if scope["path"].startswith("/api/"):

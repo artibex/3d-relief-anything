@@ -65,6 +65,7 @@ export async function surface(uploadId, relief, variant, signal) {
   return (await request(`api/uploads/${uploadId}/surface`, call)).arrayBuffer();
 }
 
+// The flat picture is only used without WebGL.
 export async function previewImage(uploadId, relief, variant, signal) {
   // One variant per preview.
   const body = { request: relief, variant };
