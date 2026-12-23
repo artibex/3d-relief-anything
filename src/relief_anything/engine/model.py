@@ -10,6 +10,7 @@ import numpy as np  # level maps
 from manifold3d import Manifold  # solids
 
 from relief_anything.contracts import MeshPart, PlateModel, ReliefError
+from relief_anything.engine import settings  # texture minimum
 from relief_anything.engine.levels import HeightPlan
 from relief_anything.engine.meshfix import finished_mesh, solid_arrays
 
@@ -36,7 +37,7 @@ class GeometryTask:
     maps: PlateMaps  # 2D description
     plan: HeightPlan  # heights and filaments
     variant: str  # "two", "swap" or "parts"
-    texture: bool  # shading relief wanted
+    texture_mm: float  # height of the shading relief, 0 = flat
     workers: int = 1  # cores for this plate
 
 
@@ -56,6 +57,22 @@ def level_map(maps: PlateMaps, plan: HeightPlan) -> np.ndarray:
     return levels
 
 
+def shaded_area(maps: PlateMaps, levels: np.ndarray,
+                plan: HeightPlan) -> tuple:
+    """Pixels that carry the texture and their relative height.
+
+    Args:
+        maps: Plate maps.
+        levels: Level map.
+        plan: Height plan.
+
+    Returns:
+        (height map 0..1, or None for an even colour; bool area).
+    """
+    area = maps.textured & (levels == plan.top_level)  # top only
+    return shading_height_map(maps.lightness, area), area
+
+
 def skin_grid(task: GeometryTask, levels: np.ndarray,
               origin: np.ndarray) -> TextureGrid | None:
     """Height field of the texture, if the top colour is shaded.
@@ -68,15 +85,14 @@ def skin_grid(task: GeometryTask, levels: np.ndarray,
     Returns:
         TextureGrid or None.
     """
-    if not task.texture:  # switched off by the user
+    if task.texture_mm <= settings.TEXTURE_MIN_MM:  # switched off
         return None
     maps = task.maps  # 2D description
-    area = maps.textured & (levels == task.plan.top_level)  # top only
-    height_map = shading_height_map(maps.lightness, area)  # 0..1 or None
+    height_map, area = shaded_area(maps, levels, task.plan)
     if height_map is None:  # evenly coloured: stays flat
         return None
     return texture_grid(height_map, area, maps.px_mm, maps.long_side_mm,
-                        origin)
+                        origin, task.texture_mm)
 
 
 def part_solids(masks: list, regions: list, plan: HeightPlan,

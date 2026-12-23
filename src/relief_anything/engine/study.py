@@ -15,6 +15,9 @@ from relief_anything.engine.background import (
     detect_background,
     foreground_mask,
 )
+
+# repeated calls of a warm process
+from relief_anything.engine.cache import CACHE, file_identity
 from relief_anything.engine.colour import rgb_to_lab
 from relief_anything.engine.loading import read_image
 from relief_anything.engine.palette import find_colour_groups
@@ -37,6 +40,7 @@ class Study:
     mode: str  # "flat" or "photo"
     lab: np.ndarray  # smoothed analysis image in Lab
     inside: np.ndarray  # material mask of the analysis image
+    key: tuple  # file identity and options, for cached results
 
 
 def resize_image(image: np.ndarray, long_side_px: int) -> np.ndarray:
@@ -58,9 +62,24 @@ def resize_image(image: np.ndarray, long_side_px: int) -> np.ndarray:
     return cv2.resize(image, size, interpolation=method)
 
 
+def decoded_image(path) -> tuple:
+    """Decode an upload and limit it to the working size.
+
+    Args:
+        path: Upload location.
+
+    Returns:
+        (RGBA image, (width, height) of the upload, True for SVG).
+    """
+    full, vector = read_image(path)  # size limits applied here
+    size = (full.shape[1], full.shape[0])  # as uploaded
+    rgba = resize_image(full, min(max(size), settings.MAX_WORK_PX))  # keep
+    return rgba, size, vector
+
+
 def study_image(path, mode: str = "auto",
                 background_mode: str = "auto") -> Study:
-    """Load an image and recognise background and mode.
+    """Study of an upload, computed once per file and options.
 
     Args:
         path: Upload location.
@@ -68,11 +87,30 @@ def study_image(path, mode: str = "auto",
         background_mode: ``auto``, ``keep`` or ``remove``.
 
     Returns:
+        The study of the image, shared and read-only.
+    """
+    identity = file_identity(path)  # changes when the file does
+    key = (identity, mode, background_mode)  # all inputs of the study
+    return CACHE.get_or_make(("study", *key), lambda: examine_image(
+        path, identity, mode, background_mode))
+
+
+def examine_image(path, identity: tuple, mode: str,
+                  background_mode: str) -> Study:
+    """Load an image and recognise background and mode.
+
+    Args:
+        path: Upload location.
+        identity: Result of ``file_identity``.
+        mode: ``auto``, ``flat`` or ``photo``.
+        background_mode: ``auto``, ``keep`` or ``remove``.
+
+    Returns:
         The study of the image.
     """
-    full, vector = read_image(path)  # size limits applied here
-    size = (full.shape[1], full.shape[0])  # as uploaded
-    rgba = resize_image(full, min(max(size), settings.MAX_WORK_PX))  # keep
+    # other options reuse the decoded pixels
+    rgba, size, vector = CACHE.get_or_make(
+        ("image", identity), lambda: decoded_image(path))
     small = resize_image(rgba, min(max(rgba.shape[:2]), settings.ANALYSIS_PX))
     rgb, alpha = small[..., :3], small[..., 3]  # colour and transparency
     background = detect_background(rgb, alpha, background_mode)
@@ -84,11 +122,25 @@ def study_image(path, mode: str = "auto",
     resolved = detect_mode(lab, inside) if mode == "auto" else mode
     if resolved == "photo":  # stronger smoothing before quantising
         lab = rgb_to_lab(smooth_image(rgb, resolved))
-    return Study(rgba, size, vector, background, resolved, lab, inside)
+    return Study(rgba, size, vector, background, resolved, lab, inside,
+                 (identity, mode, background_mode))
 
 
 def colour_groups(study: Study) -> list:
-    """Colour groups of a flat image.
+    """Colour groups of a flat image, measured once per study.
+
+    Args:
+        study: Result of ``study_image``.
+
+    Returns:
+        ColourGroup list, largest area first.
+    """
+    return list(CACHE.get_or_make(
+        ("groups", *study.key), lambda: tuple(measure_groups(study))))
+
+
+def measure_groups(study: Study) -> list:
+    """Measure the colour groups of a flat image.
 
     Args:
         study: Result of ``study_image``.

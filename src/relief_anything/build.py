@@ -8,7 +8,6 @@ number of processes.
 from __future__ import annotations
 
 import importlib  # engine and export are loaded only when needed
-from collections.abc import Callable  # type of the variant hook
 from dataclasses import dataclass, replace  # job records
 from pathlib import Path  # image and output folder
 from types import ModuleType  # type of a loaded backend
@@ -51,7 +50,6 @@ class VariantJob:
     stem: str
     out_dir: Path
     backends: Backends
-    after_variant: Callable | None  # picklable hook (model, out_dir)
 
 
 def load_backend(module_name: str) -> ModuleType:
@@ -156,10 +154,8 @@ def build_one(report: ProgressCallback, job: VariantJob) -> BuildResult:
         if error.code != "plate_too_small":
             raise
         return BuildResult(warnings=[f"plate_too_small_{job.variant}"])
-    if job.after_variant:
-        # The web server derives its 3D model from the same data.
-        job.after_variant(model, job.out_dir)
     report(1.0, f"{job.variant}:done")
+    # The files of this variant are complete.
     return result
 
 
@@ -249,7 +245,6 @@ def run_build(
     *,
     settings: Settings | None = None,
     backends: Backends | None = None,
-    after_variant: Callable | None = None,
 ) -> BuildResult:
     """Produce all requested files of one image.
 
@@ -261,7 +256,6 @@ def run_build(
         progress: Receives the total fraction and a step key.
         settings: Worker and memory limits, default from the environment.
         backends: Engine and export modules, default the real ones.
-        after_variant: Picklable hook (model, out_dir) run for every variant.
 
     Returns:
         Files of all variants in request order, warnings without repeats.
@@ -308,7 +302,6 @@ def run_build(
             stem,
             out_dir,
             backends,
-            after_variant,
         )
         for variant, share in zip(request.variants, shares, strict=True)
     ]

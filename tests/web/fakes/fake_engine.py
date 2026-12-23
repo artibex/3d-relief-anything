@@ -1,12 +1,14 @@
 """Test double of relief_anything.engine: small, real behaviour, injectable faults.
 
 Usage: pass ``Backends(engine="fake_engine", export="fake_export")``. Faults are
-chosen with FAKE_ENGINE_FAULT (crash, hang, tree, memory, error, bug); process
-ids are written into FAKE_ENGINE_PID_DIR when that variable is set.
+chosen with FAKE_ENGINE_FAULT (crash, hang, tree, memory, error, bug) or by the
+text of FAKE_ENGINE_FAULT_FILE; process ids are written into
+FAKE_ENGINE_PID_DIR when that variable is set.
 """
 from __future__ import annotations
 
 import io  # PNG bytes in memory
+import math  # whole layers
 import multiprocessing  # grandchild for the tree fault
 import os  # faults and process ids
 import time  # hanging and slow variants
@@ -24,6 +26,7 @@ from relief_anything.contracts import (
     PaletteColour,
     PlateModel,
     ReliefError,
+    SurfacePreview,
     VariantModel,
 )
 
@@ -57,6 +60,10 @@ def _fault() -> None:
         Nothing when no fault is chosen.
     """
     fault = os.environ.get("FAKE_ENGINE_FAULT", "")
+    # Warm workers keep their environment, so a test can switch faults by file.
+    fault_file = Path(os.environ.get("FAKE_ENGINE_FAULT_FILE", "/nonexistent"))
+    if fault_file.is_file():
+        fault = fault_file.read_text().strip()
     pid_dir = os.environ.get("FAKE_ENGINE_PID_DIR")
     if pid_dir:
         # Tests look for this process later.
@@ -169,6 +176,59 @@ def render_preview(path: Path, request, variant: str) -> bytes:
     buffer = io.BytesIO()
     Image.fromarray(painted.astype(np.uint8)).save(buffer, "PNG")
     return buffer.getvalue()
+
+
+def preview_surface(path: Path, request, variant: str, max_px: int = 500):
+    """Height picture with one level per colour, shaped like the real engine's.
+
+    Args:
+        path: Image file.
+        request: Palette and sizes; the first long side counts.
+        variant: "two" keeps only base and top colour.
+        max_px: Longest side of the arrays.
+
+    Returns:
+        SurfacePreview.
+    """
+    _fault()
+    pixels = load_image(path)
+    step = max(1, -(-max(pixels.shape[:2]) // max_px))
+    # Smaller arrays, like the real preview.
+    pixels = pixels[::step, ::step]
+    palette = request.palette
+    sources = np.array([colour.source_rgb for colour in palette])
+    distance = pixels[:, :, None, :3].astype(int) - sources
+    # Nearest source colour decides the level.
+    levels = (distance**2).sum(axis=3).argmin(axis=2).astype(np.uint8)
+    # The two-colour version has only the base and one raised level.
+    if variant == "two":
+        sides = np.array([colour.two_colour_group == "relief" for colour in palette])
+        levels = sides[levels].astype(np.uint8)
+        palette = (palette[0], palette[-1])
+    # Transparent pixels lie outside the plate.
+    levels[pixels[:, :, 3] <= 128] = 255
+    # Bands of five layers, stretched by the relief height.
+    band = math.ceil(5 * request.relief_scale - 1e-6) * request.layer_mm
+    tops = tuple(
+        round(request.base_mm + i * band, 4) for i in range(len(palette))
+    )
+    # A soft slope on the top colour stands for the shading.
+    ramp = np.tile(np.linspace(0, 255, levels.shape[1]), (levels.shape[0], 1))
+    top_level = levels == len(palette) - 1
+    texture = np.where(top_level & (request.texture_mm > 0), ramp, 0)
+    height, width = levels.shape
+    # The first size is the one shown.
+    long_side = request.long_sides_mm[0]
+    scale = long_side / max(width, height)
+    return SurfacePreview(
+        levels,
+        texture.astype(np.uint8),
+        tops,
+        tuple(range(len(palette))),
+        tuple(colour.filament_hex for colour in palette),
+        (width * scale, height * scale),
+        ("thin_lines_widened",) if request.frame_mm else (),
+    )
 
 
 def _box(x0: float, x1: float, depth: float, z0: float, z1: float):

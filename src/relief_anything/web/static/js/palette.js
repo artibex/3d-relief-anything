@@ -1,220 +1,230 @@
-// The colour list of step 2: recolour, reorder, merge and assign to two colours.
+// The colour row: large swatches, and the options of the selected colour.
 import { colourKey, parseHex, toHex } from "./colours.js";
 import { announce, byId, choice, element } from "./dom.js";
 import { t } from "./i18n.js";
+// Selected colour and palette live in the state.
+import { MIN_COLOURS, model } from "./state.js";
 
-// A relief needs a base and one more colour.
-const MIN_COLOURS = 2;
-let colours = []; // bottom (base) to top, as the server expects it
-let changed = () => {};
-let nextKey = 0;
+let selected = null; // key of the colour whose options are open
+let changed = () => {}; // called after every edit
 
-// A stable key keeps the focus on the same colour after a re-render.
-export function setPalette(palette, onChange) {
-  colours = palette.map((colour) => ({ ...colour, key: nextKey++ }));
-  changed = onChange;
-  // Show the new list at once.
-  renderPalette();
-}
-
-export const getPalette = () => colours.map(({ key: _key, ...colour }) => colour);
+export const onPaletteChange = (callback) => { changed = callback; };
+export const closeColour = () => { selected = null; };
 
 // Names such as "Blue" get a number when two colours share them.
 function colourNames() {
-  const plain = colours.map((colour) => t(colourKey(colour.filament_hex)));
+  const plain = model.palette.map((colour) => t(colourKey(colour.filament_hex)));
   return plain.map((name, index) => {
-    // Count how often this name occurs.
+    // Two similar blues become "Blue 1" and "Blue 2".
     const same = plain.filter((other) => other === name).length;
     if (same < 2) return name;
     return `${name} ${plain.slice(0, index + 1).filter((other) => other === name).length}`;
   });
 }
 
-// Position in words, not only by place in the list.
-function layerName(index) {
-  // Top and bottom have names, the rest numbers.
-  if (index === colours.length - 1) return t("layer_top");
-  return index === 0 ? t("layer_base") : t("layer_middle", { number: index + 1 });
+// Position in words, not only by place in the row.
+function place(index) {
+  if (index === 0) return t("layer_base");
+  return index === model.palette.length - 1 ? t("layer_top") : t("layer_middle");
 }
 
-// Re-render and put the focus back, preferring the control just used.
+// Draw again and keep the focus on the control just used.
 function update(focusIds) {
   renderPalette();
   const target = focusIds.map(byId).find((node) => node && !node.disabled);
-  // Keyboard users continue where they were.
+  // The list was rebuilt, so the old node is gone.
   target?.focus();
   changed();
 }
 
 function move(index, step) {
-  // Take the colour out and put it back one step further.
-  const [colour] = colours.splice(index, 1);
+  // Taken out and put back elsewhere.
+  const [colour] = model.palette.splice(index, 1);
   // Index 0 is the base, so up means a higher index.
   const position = index + step;
-  colours.splice(position, 0, colour);
+  model.palette.splice(position, 0, colour);
   const name = colourNames()[position];
-  // Speak the new position.
-  announce(t("moved_done", { name, number: position + 1, count: colours.length }));
+  // Spoken, because the change is visual.
+  announce(t("moved_done", { name, number: position + 1, count: model.palette.length }));
   // At an end the used button is disabled; take the other.
-  const [used, other] = step > 0 ? ["up", "down"] : ["down", "up"];
-  update([`colour-${colour.key}-${used}`, `colour-${colour.key}-${other}`]);
+  update(step > 0 ? ["colour-up", "colour-down"] : ["colour-down", "colour-up"]);
 }
 
 // The target takes over the area and remembers the source's image colours.
 function merge(index, targetKey) {
   const names = colourNames();
-  const [source] = colours.splice(index, 1);
-  // The index of the target shifts when the source was below it.
-  const position = colours.findIndex((colour) => colour.key === targetKey);
-  const target = colours[position];
+  const [source] = model.palette.splice(index, 1);
+  // Looked up after the removal.
+  const position = model.palette.findIndex((colour) => colour.key === targetKey);
+  const target = model.palette[position];
   const targetName = names[position >= index ? position + 1 : position];
-  // Area and image colours add up.
-  colours[position] = {
+  // The target stays at its place.
+  model.palette[position] = {
     // Colour and side of the target stay.
     ...target,
     area_share: Math.min(1, target.area_share + source.area_share),
-    merged_rgbs: [
-      // Former merges travel along.
-      ...(target.merged_rgbs ?? []), source.source_rgb, ...(source.merged_rgbs ?? []),
     // The server accepts at most 16 merged colours.
+    merged_rgbs: [
+      ...(target.merged_rgbs ?? []), source.source_rgb, ...(source.merged_rgbs ?? []),
     ].slice(0, 16),
   };
+  // Its options stay open.
+  selected = target.key;
   announce(t("merged_done", { from: names[index], to: targetName }));
-  update([`colour-${target.key}-colour`]);
+  update([`colour-${target.key}`]);
 }
 
-// A new value from the picker or the text field.
-function recolour(index, hex) {
+// A new value from the picker or the text field; done = false while picking.
+function recolour(index, hex, done) {
   // Only the print colour changes, not the classification.
-  colours[index] = { ...colours[index], filament_hex: hex.toUpperCase() };
-  update([`colour-${colours[index].key}-hex`]);
+  model.palette[index] = { ...model.palette[index], filament_hex: hex.toUpperCase() };
+  byId(`swatch-${model.palette[index].key}`).style.backgroundColor = hex;
+  // The picker stays open while the colour is being chosen.
+  if (done) update(["colour-hex"]);
+  else changed({ done: false });
 }
 
 function colourInputs(colour, index, name) {
-  // Shows the current filament colour.
+  // The system's colour dialog.
   const picker = element("input", {
-    // The native picker of the system.
-    type: "color",
-    id: `colour-${colour.key}-colour`,
-    value: colour.filament_hex.toLowerCase(),
+    type: "color", id: "colour-picker", value: colour.filament_hex.toLowerCase(),
   });
-  // Apply when the dialog closes.
-  picker.addEventListener("change", () => recolour(index, picker.value));
+  // The model follows while the system dialog is open.
+  picker.addEventListener("input", () => recolour(index, picker.value, false));
+  picker.addEventListener("change", () => recolour(index, picker.value, true));
   // A text field for exact values and for screen readers.
   const code = element("input", {
-    type: "text",
-    id: `colour-${colour.key}-hex`,
-    // Current value of the field.
-    value: colour.filament_hex,
-    // Seven characters: # and six digits.
-    maxlength: "7",
-    spellcheck: "false",
-    "aria-label": t("print_colour_code", { name }),
+    type: "text", id: "colour-hex", value: colour.filament_hex, maxlength: "7",
+    spellcheck: "false", "aria-label": t("print_colour_code", { name }),
   });
   // Validated on leaving the field or pressing Enter.
   code.addEventListener("change", () => {
     // The # may be left out while typing.
     const text = code.value.trim().replace(/^#?/, "#");
-    // A typo is replaced by the last valid value.
-    if (/^#[0-9a-f]{6}$/i.test(text)) recolour(index, toHex(parseHex(text)));
+    if (/^#[0-9a-f]{6}$/i.test(text)) recolour(index, toHex(parseHex(text)), true);
     else code.value = colour.filament_hex;
   });
+  // Picker and code form one row.
   const label = element("label", { for: picker.id, text: t("print_colour") });
-  // Label, picker and code form one row.
-  return element("div", { className: "colour-row" }, label, picker, code);
+  return element("div", { className: "row" }, label, picker, code);
 }
 
-function moveButtons(colour, index, name) {
+function moveButtons(index, name) {
+  // One factory for both directions.
   const button = (direction, step, disabled) => {
-    // Stable id to restore the focus.
+    // Buttons instead of dragging, usable by keyboard.
     const node = element("button", {
-      // Buttons instead of dragging, so keyboards can reorder.
-      type: "button",
-      id: `colour-${colour.key}-${direction}`,
+      type: "button", id: `colour-${direction}`,
       "aria-label": t(`move_${direction}_label`, { name }),
       // Arrow and word, not the arrow alone.
       text: `${step > 0 ? "▲" : "▼"} ${t(`move_${direction}`)}`,
-      // The index is current because every change re-renders.
+      // Indexes are current because every edit redraws.
       onclick: () => move(index, step),
     });
     node.disabled = disabled;
     return node;
   };
   // The top colour cannot go higher.
-  const up = button("up", 1, index === colours.length - 1);
+  const up = button("up", 1, index === model.palette.length - 1);
   // The base cannot go lower.
   const down = button("down", -1, index === 0);
-  return element("div", { className: "colour-row" }, up, down);
+  return element("div", { className: "row" }, up, down);
 }
 
+// Base plate or relief in the two-colour version.
 function sideChoice(colour, index, name) {
-  // Base plate or relief, per colour.
   const radios = ["base", "relief"].map((side) =>
-    // Which of the two filaments takes over this area.
-    choice("radio", `side-${colour.key}`, side, colour.two_colour_group === side,
-      t(`side_${side}`), () => {
-        colours[index] = { ...colours[index], two_colour_group: side };
-        // The preview shows the effect.
-        changed();
-      }));
-  // The legend names the colour for each radio group.
+    choice("radio", "side", side, colour.two_colour_group === side, t(`side_${side}`), () => {
+      // The two-colour picture changes.
+      model.palette[index] = { ...model.palette[index], two_colour_group: side };
+      changed();
+    }));
   const legend = element("legend", { text: t("two_side", { name }) });
-  const box = element("div", { className: "choices inline" }, ...radios);
-  return element("fieldset", {}, legend, box);
+  // One group per colour.
+  return element("fieldset", {}, legend, element("div", { className: "row" }, ...radios));
 }
 
 // Select the target, then confirm.
-function mergeRow(colour, index, names) {
-  // Choose the colour that takes over.
+function mergeRow(index, names) {
   const select = element("select", {
-    id: `colour-${colour.key}-target`,
-    "aria-label": t("merge_with", { name: names[index] }),
+    id: "colour-target", "aria-label": t("merge_with", { name: names[index] }),
   });
-  // All other colours are targets.
-  colours.forEach((other, position) => {
+  // Every other colour is a possible target.
+  model.palette.forEach((other, position) => {
     // A colour cannot be merged into itself.
     if (position === index) return;
     select.append(element("option", { value: other.key, text: names[position] }));
   });
   const button = element("button", {
-    // A plain button, no form submit.
-    type: "button",
     // Merging needs this explicit click.
-    text: t("merge"),
+    type: "button", id: "colour-merge", text: t("merge"),
     "aria-label": `${t("merge_with", { name: names[index] })} …`,
     onclick: () => merge(index, Number(select.value)),
   });
-  // Screen readers get the full names from the controls.
-  const label = element("span", { "aria-hidden": "true", text: t("merge_into") });
-  // The visible label is repeated in the accessible names.
-  return element("div", { className: "colour-row" }, label, select, button);
+  // Target and button form one row.
+  return element("div", { className: "row" }, select, button);
 }
 
-function item(colour, index, names) {
-  const name = names[index];
-  // Decorative: the name next to it carries the information.
-  const swatch = element("span", { className: "swatch", "aria-hidden": "true" });
-  // CSSOM styling is allowed by the content security policy.
-  swatch.style.backgroundColor = colour.filament_hex;
-  const facts = `${layerName(index)} · ${t("share", { percent: Math.round(colour.area_share * 100) })}`;
-  const head = element("div", { className: "colour-head" }, swatch,
-    // Name first, then layer and share.
-    element("div", {}, element("h4", { text: name }), element("div", { text: facts })));
-  // Controls in the order they are usually used.
-  const parts = [head, colourInputs(colour, index, name), moveButtons(colour, index, name),
-    sideChoice(colour, index, name)];
+// Everything that can be done with the selected colour.
+function options(names) {
+  const index = model.palette.findIndex((colour) => colour.key === selected);
+  if (index < 0) return [];
+  // Name, position and share at a glance.
+  const colour = model.palette[index];
+  const share = t("share", { percent: Math.round(colour.area_share * 100) });
+  const title = element("h4", { text: `${names[index]} · ${place(index)} · ${share}` });
+  // Controls in the order they are used.
+  const parts = [title, colourInputs(colour, index, names[index]),
+    // Order and side of the two-colour version.
+    moveButtons(index, names[index]), sideChoice(colour, index, names[index])];
   // Two colours are the minimum of a relief.
-  if (colours.length > MIN_COLOURS) parts.push(mergeRow(colour, index, names));
+  if (model.palette.length > MIN_COLOURS) parts.push(mergeRow(index, names));
   if (colour.merged_rgbs?.length) {
     parts.push(element("p", { text: t("merged_count", { count: colour.merged_rgbs.length }) }));
   }
-  // One list item per colour.
-  return element("li", { className: "colour-item" }, ...parts);
+  // Shown below the row.
+  return parts;
 }
 
+// One swatch button per colour, from the base on the left to the top on the right.
+function swatchButton(colour, index, names) {
+  const open = colour.key === selected;
+  const swatch = element("span", {
+    // The name below carries the same information.
+    className: "swatch", id: `swatch-${colour.key}`, "aria-hidden": "true",
+  });
+  // CSSOM styling is allowed by the content security policy.
+  swatch.style.backgroundColor = colour.filament_hex;
+  const rank = index === 0 ? t("rank_base") : String(index + 1);
+  const button = element("button", {
+    // The state tells screen readers which panel is open.
+    type: "button", id: `colour-${colour.key}`, className: "colour",
+    "aria-expanded": String(open),
+    "aria-label": t("colour_button", { name: names[index], number: index + 1,
+      // Position in words for screen readers.
+      count: model.palette.length, place: place(index) }),
+    // A second click closes the panel.
+    onclick: () => {
+      selected = open ? null : colour.key;
+      renderPalette();
+      // The button was redrawn.
+      byId(`colour-${colour.key}`).focus();
+    },
+  // Number and name, so colour is not the only sign.
+  }, swatch, element("span", { className: "rank", text: rank }),
+  element("span", { className: "name", text: names[index] }));
+  return element("li", {}, button);
+}
+
+// The whole row is redrawn after every change.
 export function renderPalette() {
+  // Numbered where two colours share a name.
   const names = colourNames();
-  // The list shows the stack from the top down.
-  const items = colours.map((colour, index) => item(colour, index, names)).reverse();
-  byId("colour-list").replaceChildren(...items);
+  byId("colour-list").replaceChildren(
+    ...model.palette.map((colour, index) => swatchButton(colour, index, names)));
+  // Options of the selected colour only.
+  const parts = options(names);
+  // No empty frame without a selection.
+  byId("colour-options").replaceChildren(...parts);
+  byId("colour-options").hidden = !parts.length;
 }

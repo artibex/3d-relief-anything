@@ -155,7 +155,6 @@ def test_upload_preview_build_and_download(client):
     status = finished(client, job["job_id"])
     # All three variants were built.
     assert status["state"] == "done" and status["progress"] == 1.0
-    assert status["models"] == ["two", "swap", "parts"]
     assert [f["variant"] for f in status["files"]][::2] == ["two", "swap", "parts"]
     first = client.get(f"/api/jobs/{job['job_id']}/files/0")
     # The download carries the image name.
@@ -165,9 +164,7 @@ def test_upload_preview_build_and_download(client):
     archive = client.get(f"/api/jobs/{job['job_id']}/archive")
     names = zipfile.ZipFile(io.BytesIO(archive.content)).namelist()
     assert names == [entry["name"] for entry in status["files"]]
-    # The simplified mesh of one variant.
-    model = client.get(f"/api/jobs/{job['job_id']}/model/swap")
-    assert model.content.startswith(b"RLF1")
+    # A removed job is gone for good.
     assert client.delete(f"/api/jobs/{job['job_id']}").status_code == 204
     assert client.get(f"/api/jobs/{job['job_id']}").status_code == 404
 
@@ -346,10 +343,10 @@ def test_ids_and_fields_are_checked(client):
         ("crash", "worker_crashed"),
     ],
 )
-def test_failures_show_codes_without_paths(client, monkeypatch, fault, code):
+def test_failures_show_codes_without_paths(client, fault_file, fault, code):
     """A crashing or failing engine never takes the server or leaks a path."""
     uploaded = upload(client).json()
-    monkeypatch.setenv("FAKE_ENGINE_FAULT", fault)
+    fault_file.write_text(fault)
     failed_upload = upload(client)
     # Upload works first, the fault hits the next calls.
     body = {"upload_id": uploaded["id"], "request": relief_request(uploaded)}
@@ -393,6 +390,8 @@ def test_limits_end_the_build(tmp_path, pid_dir, monkeypatch, fault, limits, cod
     """Endless or greedy builds are killed; the server stays."""
     with running_app(tmp_path / "data", **limits) as client:
         uploaded = upload(client).json()
+        # The warm analysis worker stays; only the build's processes must end.
+        warm = set(recorded_pids(pid_dir, "worker"))
         monkeypatch.setenv("FAKE_ENGINE_FAULT", fault)
         # The build runs into the limit.
         body = {"upload_id": uploaded["id"], "request": relief_request(uploaded)}
@@ -401,7 +400,7 @@ def test_limits_end_the_build(tmp_path, pid_dir, monkeypatch, fault, limits, cod
         assert (status["state"], status["error"]) == ("failed", code)
         # Workers and grandchildren must all be gone.
         pids = recorded_pids(pid_dir, "worker") + recorded_pids(pid_dir, "grandchild")
-        wait_until(lambda: not any(is_alive(p) for p in pids if p != os.getpid()), 5)
+        wait_until(lambda: not any(is_alive(p) for p in pids if p not in warm), 5)
         assert client.get("/api/health").status_code == 200
 
 
@@ -421,7 +420,7 @@ def test_preview_time_limit_and_busy(tmp_path, monkeypatch):
         assert time.monotonic() - started < 15
 
 
-def test_more_previews_than_slots_are_refused(tmp_path, monkeypatch):
+def test_more_previews_than_slots_are_refused(tmp_path, fault_file):
     """A second preview gets "busy" while the only slot is taken."""
     with running_app(
         tmp_path / "data",
@@ -433,7 +432,7 @@ def test_more_previews_than_slots_are_refused(tmp_path, monkeypatch):
         base = f"/api/uploads/{uploaded['id']}/preview"
         body = {"request": relief_request(uploaded), "variant": "two"}
         # The first preview keeps the only slot busy.
-        monkeypatch.setenv("FAKE_ENGINE_FAULT", "hang")
+        fault_file.write_text("hang")
         with ThreadPoolExecutor() as pool:
             slow = pool.submit(client.post, base, json=body)
             wait_until(lambda: client.get("/api/health").is_success and slow.running())
@@ -443,7 +442,7 @@ def test_more_previews_than_slots_are_refused(tmp_path, monkeypatch):
             # The event loop stays free while the preview computes.
             assert client.get("/api/health").status_code == 200
             assert (second.status_code, error_code(second)) == (503, "busy")
-            assert second.headers["retry-after"] == "5"
+            assert second.headers["retry-after"] == "2"
             assert error_code(slow.result()) == "time_limit"
 
 

@@ -13,185 +13,143 @@
   <a class="skip-link" href="#main" data-i18n="skip">Zum Inhalt springen</a>
 
   <header class="page-header">
-    <div>
-      <h1>Relief Anything</h1>
-      <p data-i18n="tagline">Aus Bildern werden farbige Reliefs für den 3D-Drucker.</p>
-    </div>
-    <div class="languages" role="group" aria-label="Sprache / Language">
-      <button type="button" data-language="de" lang="de">Deutsch</button>
-      <button type="button" data-language="en" lang="en">English</button>
+    <h1>Relief Anything</h1>
+    <div class="header-actions">
+      <button type="button" id="undo" class="working-only" data-i18n="undo" aria-keyshortcuts="Control+Z" hidden disabled>↶ Rückgängig</button>
+      <button type="button" id="new-image" class="working-only" data-i18n="new_image" hidden>Neues Bild</button>
+      <button type="button" id="language" data-language="en" lang="en" aria-label="EN, English">EN</button>
     </div>
   </header>
-
-  <ol class="steps" data-i18n-label="steps_label">
-    <li id="marker-1" data-i18n="step_image">1. Bild wählen</li>
-    <li id="marker-2" data-i18n="step_settings">2. Farben und Größe</li>
-    <li id="marker-3" data-i18n="step_download">3. Herunterladen</li>
-  </ol>
 
   <noscript><p class="message error">Bitte JavaScript einschalten. / Please enable JavaScript.</p></noscript>
   <div id="announcer" class="visually-hidden" role="status" aria-live="polite"></div>
   <div id="error" class="message error" role="alert" hidden></div>
 
   <main id="main">
-    <section id="step-1" aria-labelledby="heading-1">
-      <h2 id="heading-1" tabindex="-1" data-i18n="heading_image">Bild wählen</h2>
+    <section id="start" aria-labelledby="heading-start">
+      <h2 id="heading-start" tabindex="-1" data-i18n="heading_image">Aus deinem Bild wird ein farbiges Relief</h2>
       <div id="drop-zone" class="drop-zone">
-        <p data-i18n="drop_hint">Bild hierher ziehen, mit Strg+V einfügen oder:</p>
-        <button type="button" id="choose-file" class="primary large" data-i18n="choose_file">Bild auswählen</button>
+        <button type="button" id="choose-file" class="primary huge" data-i18n="choose_file">Bild auswählen</button>
+        <p data-i18n="drop_hint">Oder Bild hierher ziehen oder mit Strg+V einfügen.</p>
+        <p id="upload-limits" class="note"></p>
         <input type="file" id="file-input" hidden accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg">
-        <p id="upload-limits"></p>
       </div>
-      <p data-i18n="good_images">Am besten: Logos, Wappen, Schilder und Symbole mit klaren Farben. Fotos werden deutlich gröber.</p>
       <p id="busy-upload" class="message" hidden data-i18n="analysing">Das Bild wird untersucht …</p>
+      <h3 data-i18n="examples">Oder ein Beispiel ausprobieren</h3>
+      <ul class="examples">
+        <li><button type="button" data-example="coat-of-arms"><img src="static/examples/coat-of-arms.svg" alt=""><span data-i18n="example_coat_of_arms">Wappen</span></button></li>
+        <li><button type="button" data-example="logo"><img src="static/examples/logo.svg" alt=""><span data-i18n="example_logo">Logo</span></button></li>
+        <li><button type="button" data-example="sign"><img src="static/examples/sign.svg" alt=""><span data-i18n="example_sign">Schild</span></button></li>
+        <li><button type="button" data-example="icon"><img src="static/examples/icon.svg" alt=""><span data-i18n="example_icon">Symbol</span></button></li>
+        <li><button type="button" data-example="landscape"><img src="static/examples/landscape.svg" alt=""><span data-i18n="example_landscape">Landschaft</span></button></li>
+      </ul>
+      <footer>
+        <p class="retention note"></p>
+        <p class="note"><a href="https://github.com/artibex/3d-relief-anything" rel="noreferrer" data-i18n="source">Quelltext (AGPL-3.0)</a></p>
+      </footer>
     </section>
 
-    <section id="step-2" aria-labelledby="heading-2" hidden>
-      <h2 id="heading-2" tabindex="-1" data-i18n="heading_settings">Farben und Größe</h2>
-      <ul id="analysis-warnings" class="warnings"></ul>
-
-      <div class="columns">
-        <div class="preview-column">
-          <fieldset>
-            <legend data-i18n="preview_variant">Vorschau für Variante</legend>
-            <div id="preview-variants" class="choices"></div>
-          </fieldset>
-          <div class="compare">
-            <figure>
-              <figcaption data-i18n="before">Vorher: dein Bild</figcaption>
-              <img id="image-before" alt="" data-i18n-alt="before_alt">
-            </figure>
-            <figure>
-              <figcaption data-i18n="after">Nachher: Druckfarben</figcaption>
-              <img id="image-after" alt="" data-i18n-alt="after_alt">
-              <p id="preview-state"></p>
-            </figure>
-          </div>
+    <section id="workspace" aria-labelledby="heading-work" hidden>
+      <h2 id="heading-work" class="visually-hidden" tabindex="-1" data-i18n="heading_work">Modell anpassen</h2>
+      <div class="stage">
+        <fieldset class="views-box">
+          <legend class="visually-hidden" data-i18n="view_legend">Ansicht</legend>
+          <div id="views" class="segments"></div>
+        </fieldset>
+        <p id="view-text"></p>
+        <div id="canvas-box" data-busy="false" data-surfaces="0">
+          <canvas id="viewer-canvas" tabindex="0" role="img" data-i18n-label="viewer_label"></canvas>
+          <img id="flat-view" alt="" data-i18n-alt="after_alt" hidden>
+          <img id="original-view" alt="" data-i18n-alt="before_alt" hidden>
+          <p id="size-info" class="chip"></p>
+          <p id="busy-live" class="chip" hidden data-i18n="computing">⏳ wird berechnet …</p>
         </div>
+        <p id="no-webgl" class="note" hidden data-i18n="viewer_unavailable">Dieser Browser zeigt kein 3D. Du siehst das Bild von oben.</p>
+        <div class="view-buttons" role="group" data-i18n-label="view_buttons">
+          <button type="button" class="turning sign" data-turn="left" data-i18n-label="turn_left" data-i18n-title="turn_left">◀</button>
+          <button type="button" class="turning sign" data-turn="right" data-i18n-label="turn_right" data-i18n-title="turn_right">▶</button>
+          <button type="button" class="turning sign" data-turn="up" data-i18n-label="tilt_up" data-i18n-title="tilt_up">▲</button>
+          <button type="button" class="turning sign" data-turn="down" data-i18n-label="tilt_down" data-i18n-title="tilt_down">▼</button>
+          <button type="button" class="turning sign" data-turn="in" data-i18n-label="zoom_in" data-i18n-title="zoom_in">+</button>
+          <button type="button" class="turning sign" data-turn="out" data-i18n-label="zoom_out" data-i18n-title="zoom_out">−</button>
+          <button type="button" class="turning" id="view-top" data-i18n="view_top">Von oben</button>
+          <button type="button" class="turning" id="view-reset" data-i18n="view_reset">Zentrieren</button>
+          <button type="button" id="show-original" aria-pressed="false" data-i18n="show_original">Original</button>
+        </div>
+      </div>
 
-        <div class="settings-column">
-          <h3 data-i18n="colours">Farben</h3>
-          <label for="colour-count" data-i18n="colour_count">Anzahl Farben</label>
-          <select id="colour-count"></select>
-          <p data-i18n="colour_order">Oben in der Liste = oberste Schicht im Druck.</p>
-          <ol id="colour-list" class="colour-list"></ol>
+      <div id="panel" class="panel">
+        <div class="panel-scroll">
+          <ul id="warnings" class="warnings"></ul>
+
+          <section id="result" aria-labelledby="result-heading" hidden>
+            <h3 id="result-heading" tabindex="-1" data-i18n="heading_download">Fertig</h3>
+            <p id="result-outdated" class="message warning" hidden data-i18n="outdated">Du hast etwas geändert. Diese Dateien zeigen den alten Stand.</p>
+            <a id="download-best" class="button primary" download href="#">
+              <span id="best-title"></span>
+              <span id="best-detail"></span>
+            </a>
+            <p class="note" data-i18n="slicer_hint">Die 3MF-Datei im Slicer öffnen und die Farben prüfen.</p>
+            <ul id="result-warnings" class="warnings"></ul>
+            <p><a id="download-all" class="button" download href="#" data-i18n="download_all">Alles herunterladen (ZIP)</a></p>
+            <details id="all-files">
+              <summary data-i18n="all_files">Einzelne Dateien</summary>
+              <div id="file-groups"></div>
+            </details>
+          </section>
+
+          <fieldset class="colours">
+            <legend data-i18n="colours">Farben, von unten nach oben</legend>
+            <ol id="colour-list" class="colour-list"></ol>
+            <div id="colour-options" class="colour-options" hidden></div>
+          </fieldset>
+
+          <div id="sliders-main"></div>
+          <p id="size-warning" class="message warning" hidden></p>
 
           <fieldset>
-            <legend data-i18n="size">Größe (längste Seite)</legend>
-            <div id="size-presets" class="choices inline"></div>
-            <label for="custom-size" data-i18n="custom_size">Eigene Größe in mm (zusätzlich)</label>
-            <input type="number" id="custom-size" min="20" max="1000" step="1" inputmode="numeric">
+            <legend data-i18n="outline">Umriss</legend>
+            <div id="outlines" class="row"></div>
           </fieldset>
 
           <label for="printer" data-i18n="printer">Drucker</label>
           <select id="printer"></select>
-          <div id="custom-bed" class="pair" hidden>
-            <div>
-              <label for="bed-width" data-i18n="bed_width">Druckbett Breite (mm)</label>
-              <input type="number" id="bed-width" min="50" max="2000" value="220">
-            </div>
-            <div>
-              <label for="bed-depth" data-i18n="bed_depth">Druckbett Tiefe (mm)</label>
-              <input type="number" id="bed-depth" min="50" max="2000" value="220">
-            </div>
-          </div>
-          <p id="bed-warning" class="message warning" hidden></p>
 
-          <fieldset>
-            <legend data-i18n="outline">Umriss</legend>
-            <div id="outlines" class="choices inline"></div>
-          </fieldset>
-          <div class="pair">
-            <div>
-              <label for="margin" data-i18n="margin">Rand um das Motiv (mm)</label>
-              <input type="number" id="margin" min="0" max="30" step="0.5" value="4">
-            </div>
-            <div>
-              <label for="frame" data-i18n="frame">Erhabener Rahmen (mm, 0 = ohne)</label>
-              <input type="number" id="frame" min="0" max="20" step="0.5" value="0">
-            </div>
-          </div>
-          <label class="check"><input type="checkbox" id="texture" checked> <span data-i18n="texture">Feine Struktur in der obersten Farbe</span></label>
-
-          <details>
-            <summary data-i18n="advanced">Weitere Einstellungen</summary>
-            <label for="base-height" data-i18n="base_height">Dicke der Grundplatte (mm)</label>
-            <input type="number" id="base-height" min="0.6" max="10" step="0.1" value="2">
-            <label for="min-feature" data-i18n="min_feature">Dünnste Linie (mm)</label>
-            <input type="number" id="min-feature" min="0.2" max="3" step="0.05" value="0.45">
-            <label for="first-layer" data-i18n="first_layer">Erste Schicht (mm)</label>
-            <input type="number" id="first-layer" min="0.08" max="0.6" step="0.02" value="0.2">
-            <label for="layer" data-i18n="layer">Schichthöhe bei Schichtfarben (mm)</label>
-            <input type="number" id="layer" min="0.04" max="0.4" step="0.02" value="0.12">
-            <label for="parts-layer" data-i18n="parts_layer">Schichthöhe bei „normal“ (mm)</label>
-            <input type="number" id="parts-layer" min="0.04" max="0.4" step="0.02" value="0.2">
+          <details id="more">
+            <summary data-i18n="advanced">Mehr</summary>
+            <div id="custom-bed" hidden></div>
+            <div id="sliders-more"></div>
             <label for="image-mode" data-i18n="image_mode">Art des Bildes</label>
-            <select id="image-mode">
-              <option value="auto" data-i18n="automatic">Automatisch</option>
-              <option value="flat" data-i18n="mode_flat">Grafik mit klaren Farben</option>
-              <option value="photo" data-i18n="mode_photo">Foto</option>
-            </select>
+            <select id="image-mode"></select>
             <label for="background" data-i18n="background">Hintergrund</label>
-            <select id="background">
-              <option value="auto" data-i18n="automatic">Automatisch</option>
-              <option value="keep" data-i18n="background_keep">Behalten</option>
-              <option value="remove" data-i18n="background_remove">Entfernen</option>
-            </select>
+            <select id="background"></select>
+            <fieldset>
+              <legend data-i18n="extra_sizes">Zusätzliche Größen erzeugen</legend>
+              <div id="extra-sizes" class="row"></div>
+            </fieldset>
+            <fieldset>
+              <legend data-i18n="build_variants">Diese Varianten erzeugen</legend>
+              <div id="build-variants" class="row"></div>
+            </fieldset>
           </details>
 
-          <fieldset>
-            <legend data-i18n="build_variants">Diese Varianten erzeugen</legend>
-            <div id="build-variants" class="choices inline"></div>
-          </fieldset>
+          <p><button type="button" id="reset-all" data-i18n="reset_all">Alles zurücksetzen</button></p>
+          <p class="retention note"></p>
+          <p class="note"><a href="https://github.com/artibex/3d-relief-anything" rel="noreferrer" data-i18n="source">Quelltext (AGPL-3.0)</a></p>
         </div>
-      </div>
 
-      <div class="actions">
-        <button type="button" id="start-build" class="primary large" data-i18n="start_build">Druckdateien erzeugen</button>
-        <button type="button" class="new-image" data-i18n="new_image">Anderes Bild</button>
-      </div>
-    </section>
-
-    <section id="step-3" aria-labelledby="heading-3" hidden>
-      <h2 id="heading-3" tabindex="-1" data-i18n="heading_download">Herunterladen</h2>
-      <div id="progress-box">
-        <label for="progress" id="progress-text"></label>
-        <progress id="progress" max="100" value="0"></progress>
-        <button type="button" id="cancel-build" data-i18n="cancel">Abbrechen</button>
-      </div>
-      <div id="result-box" hidden>
-        <p><a id="download-all" class="button primary large" download data-i18n="download_all">Alles herunterladen (ZIP)</a></p>
-        <ul id="result-warnings" class="warnings"></ul>
-        <div id="file-groups"></div>
-        <p data-i18n="slicer_hint">Die 3MF-Datei im Slicer öffnen. Vor dem Druck die Farben in der Schichtvorschau prüfen.</p>
-
-        <div id="viewer-box">
-          <h3 data-i18n="viewer">3D-Ansicht</h3>
-          <div id="viewer-choices" class="actions"></div>
-          <p id="viewer-state"></p>
-          <div id="viewer-stage" hidden>
-            <canvas id="viewer-canvas" tabindex="0" role="img" data-i18n-label="viewer_label"></canvas>
-            <div class="actions">
-              <button type="button" data-turn="left" data-i18n="turn_left">Nach links drehen</button>
-              <button type="button" data-turn="right" data-i18n="turn_right">Nach rechts drehen</button>
-              <button type="button" data-turn="up" data-i18n="tilt_up">Mehr von oben</button>
-              <button type="button" data-turn="down" data-i18n="tilt_down">Mehr von der Seite</button>
-              <button type="button" data-turn="in" data-i18n="zoom_in">Größer</button>
-              <button type="button" data-turn="out" data-i18n="zoom_out">Kleiner</button>
+        <div id="action-bar" class="action-bar">
+          <div id="progress-box" hidden>
+            <label for="progress" id="progress-text"></label>
+            <div class="row">
+              <progress id="progress" max="100" value="0"></progress>
+              <button type="button" id="cancel-build" data-i18n="cancel">Abbrechen</button>
             </div>
           </div>
+          <button type="button" id="start-build" class="primary large" data-i18n="start_build">Druckdateien erzeugen</button>
         </div>
-      </div>
-      <div class="actions">
-        <button type="button" id="back-to-settings" data-i18n="back">Zurück zu den Einstellungen</button>
-        <button type="button" class="new-image" data-i18n="new_image">Anderes Bild</button>
       </div>
     </section>
   </main>
-
-  <footer>
-    <p id="retention"></p>
-    <p><a href="https://github.com/artibex/3d-relief-anything" rel="noreferrer" data-i18n="source">Quelltext (AGPL-3.0)</a></p>
-  </footer>
 </body>
 </html>

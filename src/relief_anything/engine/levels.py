@@ -89,13 +89,15 @@ def colour_scheme(palette: tuple, variant: str) -> Scheme:
     return Scheme(table, hexes, notes)
 
 
-def band_layers(colour_hex: str, below_hex: str, layer_mm: float) -> int:
+def band_layers(colour_hex: str, below_hex: str, layer_mm: float,
+                relief_scale: float = 1.0) -> int:
     """Thickness of one colour band in layers.
 
     Args:
         colour_hex: Filament of the band.
         below_hex: Filament underneath.
         layer_mm: Layer height.
+        relief_scale: Factor on the thickness, at least 1.
 
     Returns:
         Number of layers; light over dark needs more to stay opaque.
@@ -106,7 +108,7 @@ def band_layers(colour_hex: str, below_hex: str, layer_mm: float) -> int:
                    and light - below >= settings.LIGHT_CONTRAST_L)
     thickness = (settings.LIGHT_BAND_MM if needs_cover
                  else settings.COLOUR_BAND_MM)
-    return math.ceil(thickness / layer_mm - LAYER_EPSILON)
+    return math.ceil(thickness * relief_scale / layer_mm - LAYER_EPSILON)
 
 
 def height_on_grid(layers: int, first_layer_mm: float,
@@ -143,9 +145,9 @@ def level_bands(scheme: Scheme, used: tuple, engraved: bool,
     bands = [(0, base, 0)]  # the first filament is the base
     for number in range(1, len(used)):  # every further colour
         here, below = scheme.hexes[used[number]], scheme.hexes[used[number - 1]]
-        bands.append((used[number], band_layers(here, below, layer_mm),
-                      number))
-    if engraved:  # floor of the recess, then the flat top
+        layers = band_layers(here, below, layer_mm, request.relief_scale)
+        bands.append((used[number], layers, number))
+    if engraved:  # floor of the recess, then the flat top (never scaled)
         top_class, layers, filament = bands.pop()
         depth = max(1, round(settings.ENGRAVE_DEPTH_MM / layer_mm))
         bands.append((None, layers, filament))  # engraved floor
@@ -233,6 +235,9 @@ def check_request(request: ReliefRequest, variant: str) -> None:
         (request.first_layer_mm, 0.05, 0.6, "first_layer_mm"),
         (request.layer_mm, 0.04, 0.6, "layer_mm"),
         (request.parts_layer_mm, 0.04, 0.6, "parts_layer_mm"),
+        (request.relief_scale, settings.MIN_RELIEF_SCALE,
+         settings.MAX_RELIEF_SCALE, "relief_scale"),
+        (request.texture_mm, 0.0, settings.MAX_TEXTURE_MM, "texture_mm"),
         *((side, settings.MIN_LONG_SIDE_MM, settings.MAX_LONG_SIDE_MM,
            "long_sides_mm") for side in request.long_sides_mm))
     for value, low, high, name in limits:  # NaN fails as well

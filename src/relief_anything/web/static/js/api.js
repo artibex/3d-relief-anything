@@ -53,11 +53,19 @@ export async function uploadImage(file, options) {
   return response.json();
 }
 
-// Same image, other analysis options.
-export async function analyseAgain(uploadId, options) {
-  return (await request(`api/uploads/${uploadId}/analysis`, json(options))).json();
+// Same image, other analysis options; an outdated call can be aborted.
+export async function analyseAgain(uploadId, options, signal) {
+  const call = json(options, { signal });
+  return (await request(`api/uploads/${uploadId}/analysis`, call)).json();
 }
 
+// The height picture of one variant for the 3D view, as bytes.
+export async function surface(uploadId, relief, variant, signal) {
+  const call = json({ request: relief, variant }, { signal });
+  return (await request(`api/uploads/${uploadId}/surface`, call)).arrayBuffer();
+}
+
+// The flat picture is only used without WebGL.
 export async function previewImage(uploadId, relief, variant, signal) {
   // One variant per preview.
   const body = { request: relief, variant };
@@ -75,9 +83,4 @@ export const jobStatus = async (jobId) => (await request(`api/jobs/${jobId}`)).j
 // The server answers after the processes are gone.
 export async function cancelJob(jobId) {
   return (await request(`api/jobs/${jobId}/cancel`, { method: "POST" })).json();
-}
-
-export async function viewerModel(jobId, variant) {
-  // Binary mesh, decoded by the viewer.
-  return (await request(`api/jobs/${jobId}/model/${variant}`)).arrayBuffer();
 }

@@ -5,6 +5,7 @@ Usage: ``app.add_middleware(GuardMiddleware, settings=settings)``.
 from __future__ import annotations
 
 import logging  # unexpected errors
+import re  # routes with their own budget
 
 from starlette.datastructures import Headers, MutableHeaders  # header access
 from starlette.responses import RedirectResponse  # trailing slash
@@ -19,6 +20,9 @@ JSON_BODY_LIMIT = 64 * 1024  # largest settings body
 FORM_OVERHEAD = 64 * 1024  # multipart framing around the image
 UPLOAD_PATH = "/api/uploads"  # the only route with a large body
 READ_FACTOR = 10  # status polls are cheap, so they get more
+LIVE_FACTOR = 8  # sliders ask often; the warm workers bound the real load
+# Routes a slider calls: analysis, flat preview and 3D surface of one upload.
+LIVE_PATH = re.compile(r"/api/uploads/[^/]+/(analysis|preview|surface)")
 
 
 class GuardMiddleware:
@@ -37,7 +41,8 @@ class GuardMiddleware:
         self.app = app
         self.settings = settings
         self.changes = security.RateLimiter(settings.rate_per_minute)
-        # Separate budgets for changes and for status polls.
+        # Separate budgets for changes, live previews and status polls.
+        self.live = security.RateLimiter(settings.rate_per_minute * LIVE_FACTOR)
         self.reads = security.RateLimiter(settings.rate_per_minute * READ_FACTOR)
 
     async def __call__(self, scope, receive, send) -> None:
@@ -141,6 +146,9 @@ class GuardMiddleware:
         client = security.client_address(peer, headers, trusted)
         changing = scope["method"] not in security.SAFE_METHODS
         limiter = self.changes if changing else self.reads
+        if LIVE_PATH.fullmatch(scope["path"]):
+            # Sliders send many requests to these routes.
+            limiter = self.live
         # The page and its files are exempt, the API is not.
         if scope["path"].startswith("/api/"):
             wait = limiter.retry_after(client)

@@ -1,231 +1,269 @@
-// Entry point: the three steps, the image input and the wiring between modules.
+// Entry point: the two screens, the image input and what each change sets off.
 import * as api from "./api.js";
-import { announce, byId, choice, clearError, element, showError, showWarnings } from "./dom.js";
+import { onControlChange, refreshControls, renderControls, setUpControls } from "./controls.js";
+import { announce, byId, clearError, showError, showWarnings } from "./dom.js";
+// Language switch and static texts.
 import { currentLanguage, onLanguageChange, setLanguage, t, translatePage } from "./i18n.js";
-// Modules for colours, preview, result and settings.
-import { getPalette, renderPalette, setPalette } from "./palette.js";
-import { clearPreview, requestPreview, translatePreviewState } from "./preview.js";
-import { currentJob, renderJob, stopWatching, watchJob } from "./result.js";
-// Size, printer and shape controls.
-import * as settings from "./settings.js";
-// The 3D panel of step 3.
-import { offerViewer, renderViewerChoices, setUpViewerButtons } from "./viewer-panel.js";
+import { closeColour, onPaletteChange, renderPalette } from "./palette.js";
+import { forgetResult, renderResult, setUpResult } from "./result.js";
+// The model and its view switch.
+import * as stage from "./stage.js";
+// Colour row below the preview switch.
+import {
+  canUndo, currentPrinter, DEFAULTS, model, rememberPrinter, remember, resetHistory, undo,
+  usePalette,
+// Values, palette and history.
+} from "./state.js";
 
-const state = {
-  upload: null, // {id, name, analysis}
-  variant: "swap", // variant of the preview
-  config: null,
-  beforeUrl: "",
-};
+const DEFAULTS_PRINTER = "bambu_p2s"; // the server's default as well
+const PAUSE_MS = 250; // quiet time while dragging before the server is asked
+const RELEASE_MS = 40; // a finished choice is sent almost at once
+const ANALYSIS_PAUSE_MS = 400; // the colour analysis is the slower request
+// These change what the colour analysis sees.
+const ANALYSIS_FIELDS = new Set(["colours", "mode", "background"]);
+// These only matter when the files are built.
+const BUILD_FIELDS = new Set(["extra_sizes", "variants"]);
 
-function showStep(number) {
-  // An old message would mislead on the next step.
-  clearError();
-  [1, 2, 3].forEach((step) => {
-    byId(`step-${step}`).hidden = step !== number;
-    // The step markers mirror the visible section.
-    const marker = byId(`marker-${step}`);
-    // aria-current names the step for screen readers.
-    if (step === number) marker.setAttribute("aria-current", "step");
-    else marker.removeAttribute("aria-current");
-  });
-  // Screen readers and keyboards continue at the new heading.
-  byId(`heading-${number}`).focus({ preventScroll: true });
-  window.scrollTo(0, 0);
-}
+let config = null;
+let analysisTimer = 0;
+// Aborted when a newer colour count is chosen.
+let analysisController = null;
 
-const analysisOptions = () => ({
-  // Zero means the server chooses the colour count.
-  max_colours: Number(byId("colour-count").value),
-  mode: byId("image-mode").value,
-  background: byId("background").value,
-});
+const showUndo = () => { byId("undo").disabled = !canUndo(); };
 
-// Palette, analysis options and settings together.
-function reliefRequest() {
-  // Mode and background belong to analysis and build alike.
-  const { mode, background } = analysisOptions();
-  return { palette: getPalette(), mode, background, ...settings.readSettings() };
-}
-
-function refreshPreview() {
-  // Nothing to draw before an image is there.
-  if (!state.upload) return;
-  // Built from the same controls as the build.
-  const request = reliefRequest();
-  // The preview shows one variant and one size, whatever is ticked for the build.
-  request.variants = [state.variant];
-  request.long_sides_mm = [request.long_sides_mm.at(-1) ?? 160];
-  requestPreview({ uploadId: state.upload.id, request, variant: state.variant });
-}
-
-// Radio cards with the one-sentence explanation of each variant.
-function renderPreviewChoices() {
-  byId("preview-variants").replaceChildren(...settings.VARIANTS.map((variant) => {
-    const text = [
-      // Bold name, then the sentence.
-      element("strong", { text: settings.variantLabel(variant) }),
-      // The explanation is part of the label and read with it.
-      ` – ${t(`variant_${variant}_text`)}`,
-    ];
-    return choice("radio", "preview", variant, state.variant === variant, text, () => {
-      state.variant = variant;
-      // The preview follows the chosen variant.
-      refreshPreview();
-    });
-  }));
-}
-
-// Rebuilt on language change, keeping the selection.
-function renderColourCount() {
-  const select = byId("colour-count");
-  const value = select.value || "0";
-  // Zero lets the server decide.
-  const options = [element("option", { value: "0", text: t("automatic") })];
-  // The palette holds two to eight colours.
-  for (let count = 2; count <= 8; count += 1) {
-    options.push(element("option", { value: String(count), text: String(count) }));
-  }
-  select.replaceChildren(...options);
-  // Keep the user's choice.
-  select.value = value;
+// Keep the state for "undo" and mark older files.
+function commit() {
+  remember();
+  showUndo();
+  // The download area learns that its files are old.
+  renderResult();
 }
 
 // A fresh analysis replaces palette and warnings.
 function useAnalysis(analysis) {
-  state.upload.analysis = analysis;
-  setPalette(analysis.palette, refreshPreview);
-  // Warnings are shown above both columns.
-  showWarnings(byId("analysis-warnings"), analysis.warnings);
-  // Tells blind users that step 2 is ready.
-  announce(t("analysed", { count: analysis.palette.length }));
-  refreshPreview();
+  model.upload.analysis = analysis;
+  usePalette(analysis.palette);
+  // No option panel stays open for a colour that is gone.
+  closeColour();
+  renderPalette();
+  showWarnings(byId("warnings"), analysis.warnings);
 }
 
-async function takeFile(file) {
-  // An empty drop or a cancelled dialog.
-  if (!file) return;
-  // A new attempt clears the old failure.
+// Latest-wins: an older analysis is dropped.
+async function analyseAgain() {
+  // Only the newest colour count matters.
+  analysisController?.abort();
+  analysisController = new AbortController();
+  const { signal } = analysisController;
+  // What the analysis needs to know.
+  const { colours, mode, background } = model.values;
+  // Zero lets the engine choose the count.
+  const options = { max_colours: colours, mode, background };
+  try {
+    const answer = await api.analyseAgain(model.upload.id, options, signal);
+    // A newer choice is already on its way.
+    if (signal.aborted) return;
+    // New colours replace the old list.
+    useAnalysis(answer.analysis);
+    refreshControls();
+    commit();
+    // Heights follow the new palette.
+    stage.requestSurface(0);
+  // A replaced request is no failure.
+  } catch (error) {
+    if (signal.aborted || error.code === "superseded") return;
+    if (error.retryAfter) analysisTimer = setTimeout(analyseAgain, error.retryAfter * 1000);
+    // Everything else is shown to the user.
+    else showError(error);
+  }
+}
+
+// Dragging waits longer than a released slider.
+function scheduleAnalysis(done) {
+  clearTimeout(analysisTimer);
+  analysisTimer = setTimeout(analyseAgain, done ? PAUSE_MS : ANALYSIS_PAUSE_MS);
+}
+
+// Every control of the page ends up here.
+function change(field, value, done) {
+  if (!model.upload) return;
+  const same = JSON.stringify(model.values[field]) === JSON.stringify(value);
+  // The state changes first, everything else follows it.
+  model.values[field] = value;
+  if (field === "printer_id") rememberPrinter(value);
+  const analysis = ANALYSIS_FIELDS.has(field);
+  // An unchanged value costs no request.
+  if (!same) {
+    // Heights and colours are visible at once, the server confirms them.
+    stage.refreshLook();
+    refreshControls();
+    if (analysis) scheduleAnalysis(done);
+    // Size, border and shape need a new height field.
+    else if (!BUILD_FIELDS.has(field)) stage.requestSurface(done ? RELEASE_MS : PAUSE_MS);
+  } else if (done && !analysis) {
+    // A release after dragging repeats the value.
+    stage.flushSurface();
+  }
+  if (done && !analysis) commit();
+}
+
+function paletteChanged({ done = true } = {}) {
+  // The model follows a new print colour at once.
+  stage.refreshLook();
+  stage.requestSurface(done ? RELEASE_MS : PAUSE_MS);
+  if (done) commit();
+}
+
+// Redraw everything after values or palette were replaced as a whole.
+function redraw() {
+  rememberPrinter(model.values.printer_id);
+  renderPalette();
+  // Values changed as a whole, so the controls are rebuilt.
+  renderControls();
+  stage.requestSurface(0);
+  renderResult();
+  // The button follows the history.
+  showUndo();
+}
+
+// Also reachable with Ctrl+Z.
+function undoLast() {
+  if (!model.upload) return;
+  clearTimeout(analysisTimer);
+  // Its answer would overwrite the restored state.
+  analysisController?.abort();
+  // Remembered because the control will be replaced.
+  const focused = document.activeElement?.id;
+  if (!undo()) return;
+  redraw();
+  // Controls were replaced, so give the focus back.
+  byId(focused)?.focus();
+  announce(t("undone"));
+}
+
+// All settings back to their start values; the printer stays.
+function resetAll() {
+  const { colours, mode, background } = model.values;
+  model.values = { ...DEFAULTS, printer_id: model.values.printer_id };
+  // Palette edits go back to the last analysis as well.
+  usePalette(model.upload.analysis.palette);
+  closeColour();
+  redraw();
+  // Resetting can itself be undone.
+  commit();
+  if (colours || mode !== "auto" || background !== "auto") analyseAgain();
+  announce(t("reset_done"));
+}
+
+// Exactly one of the two sections is visible.
+function showScreen(working) {
+  // An old message would mislead on the other screen.
   clearError();
-  const limit = state.config?.max_upload_mb;
+  byId("start").hidden = working;
+  byId("workspace").hidden = !working;
+  // The style switches to the app layout.
+  document.body.classList.toggle("working", working);
+  // Undo and "new picture" only make sense with a model.
+  document.querySelectorAll(".working-only").forEach((node) => { node.hidden = !working; });
+  // Screen readers and keyboards continue at the new heading.
+  byId(working ? "heading-work" : "heading-start").focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+}
+
+// Show the workspace of a freshly stored image.
+async function openWorkspace(uploaded, file) {
+  forgetResult();
+  stage.clearStage();
+  // From now on the controls have something to change.
+  model.upload = uploaded;
+  showScreen(true);
+  await stage.prepareViewer();
+  // The before picture is the local file; the server never returns it.
+  stage.setOriginal(file);
+  useAnalysis(uploaded.analysis);
+  renderControls();
+  // The fresh state is the first undo point.
+  resetHistory();
+  showUndo();
+  stage.requestSurface(0);
+  // Spoken for those who cannot see the model.
+  announce(t("analysed", { count: uploaded.analysis.palette.length }));
+}
+
+// Common path of dialog, drop, paste and examples.
+async function takeFile(file) {
+  if (!file) return;
+  clearError();
+  // Unknown until the server answered.
+  const limit = config?.max_upload_mb;
   // Refusing here saves uploading a file the server will not take.
   if (limit && file.size > limit * 1024 * 1024) {
     showError({ code: "file_too_large" });
     return;
   }
-  // Analysis takes a few seconds; show that something happens.
+  // The analysis takes a moment.
   byId("busy-upload").hidden = false;
   announce(t("analysing"));
+  // A new image starts with the automatic colour count and its own reading.
+  Object.assign(model.values, { colours: 0, mode: "auto", background: "auto" });
   try {
-    // The server validates type and size again.
-    const uploaded = await api.uploadImage(file, analysisOptions());
-    // The before picture is the local file; the server never returns it.
-    state.upload = uploaded;
-    URL.revokeObjectURL(state.beforeUrl);
-    state.beforeUrl = URL.createObjectURL(file);
-    // Shown next to the calculated preview.
-    byId("image-before").src = state.beforeUrl;
-    // Focus moves before the content is announced.
-    showStep(2);
-    useAnalysis(uploaded.analysis);
+    await openWorkspace(await api.uploadImage(file, { max_colours: 0 }), file);
+  // The start screen stays with the reason.
   } catch (error) {
-    // Step 1 stays open with the reason.
     showError(error);
-  // Also after a failure the busy note must go.
   } finally {
+    // Also after a failure the note must go.
     byId("busy-upload").hidden = true;
   }
 }
 
-async function analyseAgain() {
-  // The controls exist before an upload.
-  if (!state.upload) return;
-  // Keep the current palette if the new analysis fails.
+// The drawings shipped with the app go the same way as an own file.
+async function takeExample(name) {
   clearError();
   try {
-    const answer = await api.analyseAgain(state.upload.id, analysisOptions());
-    // Also redraws the preview.
-    useAnalysis(answer.analysis);
-  // The code explains why in the chosen language.
-  } catch (error) {
-    showError(error);
+    // A relative address works under any sub path.
+    const response = await fetch(`static/examples/${name}.svg`);
+    if (!response.ok) throw new api.ApiError("network");
+    const picture = await response.blob();
+    // From here on it is an ordinary upload.
+    await takeFile(new File([picture], `${name}.svg`, { type: "image/svg+xml" }));
+  // The server went away between page and click.
+  } catch {
+    showError({ code: "network" });
   }
 }
 
-async function startBuild() {
-  // Hide the message of an earlier attempt.
-  clearError();
-  // All settings are read at the moment of the click.
-  const request = reliefRequest();
-  if (!request.variants.length || !request.long_sides_mm.length) {
-    showError(t("missing_choice"));
-    // Both lists must have an entry.
-    return;
-  }
-  // A second click must not queue a second job.
-  byId("start-build").disabled = true;
-  try {
-    const job = await api.startJob(state.upload.id, request);
-    // Progress and downloads live in step 3.
-    showStep(3);
-    // The 3D choices appear when the job is done.
-    watchJob(job, offerViewer);
-  } catch (error) {
-    showError(error);
-  // The button works again in every case.
-  } finally {
-    // Allow another try after a refusal.
-    byId("start-build").disabled = false;
-  }
-}
-
-async function cancelBuild() {
-  const job = currentJob();
-  // Nothing runs, nothing to cancel.
-  if (!job) return;
-  // Returns when the build processes have ended.
-  try {
-    await api.cancelJob(job.job_id);
-    stopWatching();
-    // Back to the settings, which are unchanged.
-    showStep(2);
-    // Spoken because the progress bar just vanished.
-    announce(t("build_cancelled"));
-  } catch (error) {
-    showError(error);
-  }
-}
-
-// Back to the very beginning.
 function newImage() {
-  // Stop polling before the data is dropped.
-  stopWatching();
-  clearPreview();
-  state.upload = null;
+  // A pending analysis belongs to the old picture.
+  clearTimeout(analysisTimer);
+  // A running analysis belongs to the old picture.
+  analysisController?.abort();
+  forgetResult();
+  stage.clearStage();
+  // Nothing can change until the next upload.
+  model.upload = null;
   // Choosing the same file again must fire the event.
   byId("file-input").value = "";
-  // An own size usually belongs to one image.
-  byId("custom-size").value = "";
-  showStep(1);
+  showScreen(false);
 }
 
 function setUpImageInput() {
-  // The hidden input opens the system dialog.
+  // Hidden input that opens the system dialog.
   const input = byId("file-input");
-  // Visual target of drag and drop.
   const zone = byId("drop-zone");
   byId("choose-file").addEventListener("click", () => input.click());
+  // Choosing a file starts at once.
   input.addEventListener("change", () => takeFile(input.files[0]));
   // The whole page accepts drops, so a near miss does not open the file.
   const drag = (event) => {
     event.preventDefault();
     zone.classList.toggle("over", event.type === "dragover");
   };
-  // Without preventDefault the browser would not allow a drop.
+  // Without preventDefault the browser would refuse the drop.
   ["dragover", "dragleave"].forEach((type) => document.addEventListener(type, drag));
   document.addEventListener("drop", (event) => {
     drag(event);
-    // Only the first file of a drop is used.
+    // Only the first file of a drop counts.
     takeFile(event.dataTransfer?.files[0]);
   });
   // Ctrl+V with a copied picture or file.
@@ -233,86 +271,119 @@ function setUpImageInput() {
     const file = [...(event.clipboardData?.files ?? [])][0];
     if (file) takeFile(file);
   });
+  // One button per shipped drawing.
+  document.querySelectorAll("[data-example]").forEach((button) => {
+    // One click on a drawing gives a first model.
+    button.addEventListener("click", () => takeExample(button.dataset.example));
+  });
+}
+
+// On narrow screens the model and the action bar stick; a focused control must stay free.
+function uncover(target) {
+  const stacked = getComputedStyle(byId("panel")).display === "contents";
+  const movable = byId("workspace").contains(target)
+    // The model and the bar are never "covered".
+    && !target.closest("#canvas-box, #action-bar");
+  if (!stacked || !movable) return;
+  const box = target.getBoundingClientRect();
+  // Upper edge of the free area.
+  const roof = byId("canvas-box").getBoundingClientRect().bottom;
+  // Lower edge of the free area.
+  const floor = byId("action-bar").getBoundingClientRect().top;
+  if (box.top < roof) window.scrollBy(0, box.top - roof - 8);
+  else if (box.bottom > floor) window.scrollBy(0, box.bottom - floor + 8);
+}
+
+// Global keys and focus handling.
+function setUpKeys() {
+  // Undo from anywhere on the page.
+  document.addEventListener("keydown", (event) => {
+    const undoKey = event.key.toLowerCase() === "z" && (event.ctrlKey || event.metaKey);
+    // Text fields keep their own undo.
+    const typing = event.target.matches("input[type=text], input[type=number]");
+    if (!undoKey || event.shiftKey || typing) return;
+    event.preventDefault();
+    // Same action as the button.
+    undoLast();
+  });
+  // After the browser's own scrolling.
+  document.addEventListener("focusin", (event) => {
+    requestAnimationFrame(() => uncover(event.target));
+  });
 }
 
 // Texts with numbers from the server.
 function writeLimits() {
-  // Limits are unknown until the server answered.
-  const config = state.config;
   if (!config) return;
   byId("upload-limits").textContent = t("upload_limits", { mb: config.max_upload_mb });
-  // How long results are kept.
-  byId("retention").textContent = t("retention", { hours: config.retention_hours });
+  // Start screen and control column both tell it.
+  document.querySelectorAll(".retention").forEach((node) => {
+    node.textContent = t("retention", { hours: config.retention_hours });
+  });
 }
 
 // Everything built by scripts is rebuilt in the new language.
 function retranslate() {
   writeLimits();
   clearError();
-  // Controls created by scripts carry texts.
-  renderColourCount();
-  renderPreviewChoices();
-  settings.renderSettings();
-  // Current state line of the preview.
-  translatePreviewState();
-  // Without an upload there is no palette to rebuild.
-  if (state.upload) {
-    renderPalette();
-    showWarnings(byId("analysis-warnings"), state.upload.analysis.warnings);
-  }
-  // Progress text or file list.
-  renderJob();
-  // Result buttons of step 3.
-  renderViewerChoices();
+  // Names of the three variants follow the language.
+  stage.renderViews(renderResult);
+  if (!model.upload) return;
+  renderPalette();
+  // Slider names change with the language.
+  renderControls();
+  // The size text on the model is translated too.
+  stage.refreshLook();
+  showWarnings(byId("warnings"), model.upload.analysis.warnings);
+  renderResult();
 }
 
-async function start() {
-  translatePage();
-  // Rebuild generated texts on every switch.
-  onLanguageChange(retranslate);
-  // Language buttons work before the server answers.
-  document.querySelectorAll("[data-language]").forEach((button) => {
-    button.addEventListener("click", () => setLanguage(button.dataset.language));
-  });
-  document.documentElement.lang = currentLanguage();
-  // Step 1 is visible from the start.
-  byId("marker-1").setAttribute("aria-current", "step");
-  // Controls that need no server data.
-  renderColourCount();
-  renderPreviewChoices();
+// Wiring of all modules, once.
+function connectModules() {
+  // Modules report changes; this file decides what they cause.
+  onControlChange(change);
+  onPaletteChange(paletteChanged);
+  // A new model may change the height texts.
+  stage.onSurface(refreshControls);
+  stage.renderViews(renderResult);
+  stage.setUpStageButtons();
+  // Printer, image type and background.
+  setUpControls();
+  setUpResult();
   setUpImageInput();
-  // Rotate and zoom buttons of the 3D view.
-  setUpViewerButtons();
-  // These three change what the analysis sees.
-  ["colour-count", "image-mode", "background"].forEach((id) => {
-    byId(id).addEventListener("change", analyseAgain);
+  // Undo key and covered controls.
+  setUpKeys();
+  // Back to the start screen.
+  byId("new-image").addEventListener("click", newImage);
+  byId("undo").addEventListener("click", undoLast);
+  byId("reset-all").addEventListener("click", resetAll);
+}
+
+// Order matters: texts, wiring, then server data.
+async function start() {
+  // Static texts first, so nothing flashes in German.
+  translatePage();
+  onLanguageChange(retranslate);
+  byId("language").addEventListener("click", (event) => {
+    // The button names the language it switches to.
+    setLanguage(event.currentTarget.dataset.language);
   });
-  byId("start-build").addEventListener("click", startBuild);
-  // Cancel sits next to the progress bar.
-  byId("cancel-build").addEventListener("click", cancelBuild);
-  // Settings and palette are still in place.
-  byId("back-to-settings").addEventListener("click", () => {
-    stopWatching();
-    showStep(2);
-  });
-  // Both buttons do the same.
-  document.querySelectorAll(".new-image").forEach((button) => {
-    // Both steps offer the same way back to the start.
-    button.addEventListener("click", newImage);
-  });
+  // Screen readers pick the voice by this.
+  document.documentElement.lang = currentLanguage();
+  connectModules();
   try {
-    state.config = await api.getConfig();
     // Upload limit and storage time.
+    config = await api.getConfig();
+    // The upload limit is shown before anything is chosen.
     writeLimits();
-    // Printers come from the export package.
-    const { printers } = await api.getPrinters();
-    settings.setUpSettings(printers, refreshPreview);
+    model.printers = (await api.getPrinters()).printers;
+    // A remembered printer may be gone after an update.
+    if (!currentPrinter()) model.values.printer_id = DEFAULTS_PRINTER;
   } catch (error) {
-    // Without the list the other controls still work.
-    settings.setUpSettings([], refreshPreview);
     // The page stays usable for a retry after reload.
     showError(error);
   }
+  document.body.dataset.ready = "true";
 }
 
 start();

@@ -12,11 +12,16 @@ MAX_INPUT_PIXELS = 40_000_000  # decompression bomb guard
 MIN_INPUT_PX = 16  # shorter sides hold no printable motif
 SVG_RASTER_PX = 3000  # long side of a rasterised SVG
 
+# --- cache of repeated work (per process) --------------------------------
+CACHE_MAX_BYTES = 192 * 1024 * 1024  # arrays of all entries together
+CACHE_MAX_ENTRIES = 32  # uploads, studies and reduced plate maps
+
 # --- working resolution ---------------------------------------------------
 WORK_PITCH_MM = 0.1  # coarsest pixel pitch of the classification
 MAX_WORK_PX = 3000  # long side limit of the working image
 ANALYSIS_PX = 1000  # long side used to find the palette
 PREVIEW_MAX_PX = 1200  # long side limit of the preview PNG
+SURFACE_CLASSIFY_PX = 700  # classification of the live 3D view
 LOW_RESOLUTION_PITCH_MM = 0.25  # coarser source pixels raise a warning
 LOW_RESOLUTION_PX = 500  # analysis warns below this long side
 UPSCALE_SMOOTHING_FROM = 1.5  # smooth class borders above this factor
@@ -81,6 +86,9 @@ LIGHT_BAND_MM = 1.2  # thickness of a light colour over a darker one
 COLOUR_BAND_MM = 0.6  # thickness of every other colour band
 MIN_BASE_MM = 0.6  # a thinner plate breaks
 MAX_BASE_MM = 20.0  # sanity limit of the request
+MIN_RELIEF_SCALE = 1.0  # thinner bands let the colour below shine through
+MAX_RELIEF_SCALE = 3.0  # higher walls show more of the bands below
+MAX_TEXTURE_MM = 1.5  # higher shading relief breaks off
 
 # --- outline ---------------------------------------------------------------
 MAX_LONG_SIDE_MM = 600.0  # sanity limit of the request
@@ -98,7 +106,6 @@ SLIVER_RADIUS_MM = 0.012  # thinner region parts are slivers
 MIN_REGION_AREA_MM2 = 0.06  # smaller region parts are specks
 
 # --- surface texture ---------------------------------------------------------
-TEXTURE_MM = 0.6  # largest extra height inside the top colour
 TEXTURE_MIN_MM = 0.01  # the texture never has exactly zero thickness
 TEXTURE_GRID_MM = 0.15  # vertex pitch of the height field
 TEXTURE_MAX_CELLS = 1800  # coarser grid for very large plates

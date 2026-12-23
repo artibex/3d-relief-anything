@@ -1,15 +1,16 @@
 """Prepare what all plates of a build share, and render the preview.
 
-Usage: ``prepare_job(path, request, variant)`` then
-``render_preview(path, request, variant) -> PNG bytes``.
+Usage: ``prepare_job(path, request, variant)``, ``reduced_maps`` for the
+previews, ``render_preview(path, request, variant) -> PNG bytes``.
 """
-from dataclasses import dataclass  # job container
+from dataclasses import dataclass, replace  # job container, cache key
 
 import cv2  # PNG encoding
 import numpy as np  # images
 
 from relief_anything.contracts import ReliefError, ReliefRequest
 from relief_anything.engine import settings  # preview size
+from relief_anything.engine.cache import CACHE  # reduced plate maps
 from relief_anything.engine.classify import Shades
 from relief_anything.engine.colour import parse_hex, rgb_to_lab
 from relief_anything.engine.levels import Scheme, check_request, colour_scheme
@@ -92,6 +93,58 @@ def prepare_job(path, request: ReliefRequest, variant: str) -> Job:
                colour_scheme(request.palette, variant))
 
 
+def classification_key(request: ReliefRequest) -> ReliefRequest:
+    """The request without the fields that the 2D stage never reads.
+
+    Args:
+        request: Build request.
+
+    Returns:
+        Hashable request; a field added later counts until it is listed.
+    """
+    colours = tuple(  # filament colours and groups act via the scheme
+        (tuple(entry.source_rgb), tuple(map(tuple, entry.merged_rgbs)))
+        for entry in request.palette)
+    return replace(
+        request, palette=colours, printer_id="", bed_mm=None, variants=(),
+        long_sides_mm=(), base_mm=0.0, texture_mm=0.0, relief_scale=1.0,
+        first_layer_mm=0.0, layer_mm=0.0, parts_layer_mm=0.0)
+
+
+def reduced_maps(job: Job, request: ReliefRequest, long_side_mm: float,
+                 max_px: int) -> PlateMaps:
+    """2D stage of one size at preview resolution, computed once.
+
+    Args:
+        job: Prepared job.
+        request: Build request.
+        long_side_mm: Size of the plate.
+        max_px: Limit of the object's long side in pixels.
+
+    Returns:
+        PlateMaps, shared and read-only.
+    """
+    key = ("maps", job.study.key, classification_key(request),
+           job.scheme.class_of_colour.tobytes(), long_side_mm, max_px)
+    task = PlateTask(job.study, job.shades, request, job.scheme,
+                     long_side_mm, max_px=max_px)  # as the build, but small
+    return CACHE.get_or_make(key, lambda: classify_plate(task))
+
+
+def plate_window(outline: np.ndarray) -> tuple:
+    """Bounding box of the plate.
+
+    Args:
+        outline: Material mask of the plate.
+
+    Returns:
+        (row slice, column slice).
+    """
+    rows = np.flatnonzero(outline.any(axis=1))  # plate extent
+    cols = np.flatnonzero(outline.any(axis=0))
+    return (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
+
+
 def preview_colours(job: Job) -> np.ndarray:
     """Filament colour of every class.
 
@@ -118,10 +171,8 @@ def paint_preview(job: Job, maps: PlateMaps) -> np.ndarray:
     image[maps.engraved] *= ENGRAVED_TINT  # visible but same colour
     image[maps.rim] *= RIM_SHADE  # the frame is higher
     alpha = np.where(maps.outline, 255, 0).astype(np.uint8)  # outside
-    rows = np.flatnonzero(maps.outline.any(axis=1))  # plate extent
-    cols = np.flatnonzero(maps.outline.any(axis=0))
     rgba = np.dstack([image.astype(np.uint8), alpha])  # 4 channels
-    return rgba[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+    return rgba[plate_window(maps.outline)]
 
 
 def encode_png(rgba: np.ndarray) -> bytes:
@@ -157,7 +208,6 @@ def render_preview(path, request: ReliefRequest, variant: str) -> bytes:
         PNG bytes, transparent outside the plate.
     """
     job = prepare_job(path, request, variant)  # validated
-    maps = classify_plate(PlateTask(
-        job.study, job.shades, request, job.scheme,
-        request.long_sides_mm[0], max_px=settings.PREVIEW_MAX_PX))
+    maps = reduced_maps(job, request, request.long_sides_mm[0],
+                        settings.PREVIEW_MAX_PX)
     return encode_png(paint_preview(job, maps))

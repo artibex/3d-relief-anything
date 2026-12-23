@@ -312,7 +312,7 @@ def plate_warnings(task: PlateTask, work: Working, bridged: bool) -> tuple:
     """
     found = []  # collected codes
     coarse = work.source_pitch_mm > settings.LOW_RESOLUTION_PITCH_MM
-    if coarse and not task.study.vector and not task.max_px:
+    if coarse and not task.study.vector:  # same answer at any resolution
         found.append("low_resolution")  # soft edges at this size
     background = task.study.background  # what was recognised
     if task.request.background != "keep" and not background.removed:

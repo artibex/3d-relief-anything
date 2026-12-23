@@ -47,7 +47,8 @@ def test_page_has_no_inline_code_and_no_foreign_sources():
     loaded = re.findall(r'(?:src|href)="([^"]+)"', HTML)
     # Absolute URLs would break under a sub path.
     foreign = [url for url in loaded if url.startswith(("http", "//", "/"))]
-    assert foreign == ["https://github.com/artibex/3d-relief-anything"]
+    # Only the link to the source code leaves the site.
+    assert set(foreign) == {"https://github.com/artibex/3d-relief-anything"}
 
 
 def test_scripts_use_relative_urls_only():

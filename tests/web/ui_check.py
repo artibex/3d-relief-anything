@@ -1,30 +1,28 @@
 """Drive the interface in a real headless browser and check what users rely on.
 
 Usage: ``uv run --with playwright==1.63.0 python tests/web/ui_check.py --out DIR``
-(``--chromium PATH`` uses an installed browser, ``--url`` a running server).
-Checks the three steps by keyboard only, text contrast, type size, overflow,
-console errors, both languages and the fallback without WebGL; writes
-screenshots into DIR.
+(``--chromium PATH`` uses an installed browser, ``--url`` a running server,
+``--measure`` also times the way from a released slider to the new model).
+Goes by keyboard from an example to the download, checks contrast, sizes,
+covered controls, the main button, console errors, both languages and the
+fallback without WebGL, and writes screenshots into DIR.
 """
 from __future__ import annotations
 
 import argparse  # output folder and browser path
-import socket  # free port
-import subprocess  # server process
 import sys  # interpreter and exit status
 import tempfile  # server data
-import time  # server start
-import urllib.request  # server start
 from pathlib import Path  # screenshots
 
-from PIL import Image, ImageDraw  # test logo
 from playwright.sync_api import sync_playwright  # browser
+from ui_audit import AUDIT, COVERED, HEIGHTS, MAIN_VISIBLE
+from ui_extra import BUILD_TIMEOUT_MS, measure, start_server, without_webgl
 
-SERVER = Path(__file__).parent / "fake_server.py"  # app with fakes
-MIN_CONTRAST = 7.0  # WCAG AAA for text
-MIN_FONT_PX = 18.0  # smallest text
-MIN_TARGET_PX = 44.0  # smallest button height
-MAX_TABS = 200  # keyboard walk before giving up
+MAX_TABS = 120  # keyboard walk before giving up
+GPU = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+# The model is current and more answers than n have arrived.
+SETTLED = """n => { const box = document.getElementById('canvas-box');
+  return box.dataset.busy === 'false' && Number(box.dataset.surfaces) > n }"""
 # Viewport, device scale and colour scheme of every pass.
 VIEWS = {
     "desktop-dark": ((1280, 900), 1, "dark"),
@@ -33,120 +31,25 @@ VIEWS = {
     # 200 % browser zoom halves the CSS pixels of a 1280 x 900 window.
     "zoom200-light": ((640, 450), 2, "light"),
 }
-# Lists every visible text with its contrast and size.
-AUDIT = """() => {
-  const channels = (colour) => (colour.match(/[\\d.]+/g) || []).map(Number);
-  const luminance = ([r, g, b]) => [r, g, b].map((v) => v / 255)
-    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-  const background = (node) => {
-    for (; node; node = node.parentElement) {
-      const colour = channels(getComputedStyle(node).backgroundColor);
-      if (colour.length === 3 || colour[3] > 0) return colour;
-    }
-    return channels(getComputedStyle(document.body).backgroundColor);
-  };
-  const problems = [];
-  let lowest = 99, smallest = 999, count = 0;
-  for (const node of document.querySelectorAll("body *")) {
-    const own = [...node.childNodes]
-      .some((c) => c.nodeType === 3 && c.textContent.trim());
-    const form = node.matches("select, input[type=text], input[type=number]");
-    const box = node.getBoundingClientRect();
-    if (!(own || form) || box.width < 2 || box.height < 2) continue;
-    const skipped = ".visually-hidden, .skip-link, option, [hidden], noscript";
-    if (node.closest(skipped)) continue;
-    if (!node.checkVisibility()) continue;
-    const style = getComputedStyle(node);
-    const pair = [luminance(channels(style.color)), luminance(background(node))].sort();
-    const ratio = (pair[1] + 0.05) / (pair[0] + 0.05);
-    const size = parseFloat(style.fontSize);
-    count += 1; lowest = Math.min(lowest, ratio); smallest = Math.min(smallest, size);
-    const label = node.textContent.trim().slice(0, 30);
-    if (ratio < 7 || size < 17.9) problems.push(
-      `${node.tagName} "${label}" ${ratio.toFixed(1)} ${size}`);
-  }
-  const small = [...document.querySelectorAll("button, a.button, select, summary")]
-    .filter((n) => n.checkVisibility() && n.getBoundingClientRect().height < 43.5)
-    .map((n) => `${n.tagName} ${n.textContent.trim().slice(0, 30)}`);
-  const overflow = document.documentElement.scrollWidth - window.innerWidth;
-  return { problems, lowest, smallest, count, small, overflow };
-}"""
 
 
-def make_logo(path: Path) -> Path:
-    """Draw the test logo.
+def number(text: str) -> float:
+    """Read a value as the German page writes it.
 
     Args:
-        path: Target PNG.
+        text: Content of a value field.
 
     Returns:
-        The path.
+        The number.
     """
-    image = Image.new("RGBA", (600, 600), (0, 0, 0, 0))
-    pen = ImageDraw.Draw(image)
-    pen.ellipse((30, 30, 570, 570), fill=(20, 40, 120))
-    # Shapes in clearly different colours.
-    pen.polygon([(300, 90), (500, 430), (100, 430)], fill=(250, 196, 0))
-    pen.rectangle((230, 300, 370, 430), fill=(240, 240, 240))
-    pen.ellipse((270, 190, 330, 250), fill=(200, 30, 30))
-    image.save(path)
-    # The caller uploads this file.
-    return path
-
-
-def start_server(data_dir: Path) -> tuple[subprocess.Popen, str]:
-    """Run the fake server on a free port.
-
-    Args:
-        data_dir: Data folder.
-
-    Returns:
-        (process, base URL).
-    """
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    # The server runs like a user would run it.
-    command = [sys.executable, str(SERVER), "--port", str(port)]
-    process = subprocess.Popen([*command, "--data-dir", str(data_dir)])  # noqa: S603
-    url = f"http://127.0.0.1:{port}/"
-    for _ in range(100):
-        try:
-            urllib.request.urlopen(f"{url}api/health", timeout=1)  # noqa: S310
-            return process, url
-        except OSError:
-            time.sleep(0.1)
-    process.kill()
-    raise RuntimeError("server did not start")
-
-
-def tab_to(page, selector: str) -> None:
-    """Press Tab until the wanted control has the focus.
-
-    Args:
-        page: Browser page.
-        selector: CSS selector of the control.
-
-    Returns:
-        Nothing.
-
-    Raises:
-        AssertionError: The control cannot be reached by keyboard.
-    """
-    for _ in range(MAX_TABS):
-        if page.evaluate("s => document.activeElement?.matches(s) ?? false", selector):
-            return
-        # Walk the tab order.
-        page.keyboard.press("Tab")
-    raise AssertionError(f"not reachable by keyboard: {selector}")
+    return float(text.replace(",", "."))
 
 
 class Run:
-    """One pass through the three steps in one viewport."""
+    """One pass from the start page to the download in one viewport."""
 
     def __init__(self, page, name: str, out: Path) -> None:
-        """Remember the page and collect its errors.
+        """Remember the page and collect its errors and requests.
 
         Args:
             page: Browser page.
@@ -159,14 +62,26 @@ class Run:
         self.page, self.name, self.out = page, name, out
         self.errors: list[str] = []
         self.findings: list[str] = []
+        self.surfaces: list[dict] = []  # request bodies of the surface route
         # Worst values over all states.
         self.lowest, self.smallest = 99.0, 999.0
         page.on("console", self._on_console)
         page.on("pageerror", lambda error: self.errors.append(str(error)))
         page.on("response", self._on_response)
-        # Listening from the start avoids a race with the first key press.
-        self.choosers: list = []
-        page.on("filechooser", lambda chooser: self.choosers.append(chooser))
+        # Lets the walk check what the server was asked.
+        page.on("request", self._on_request)
+
+    def _on_request(self, request) -> None:
+        """Keep the settings the page asks the server to show.
+
+        Args:
+            request: Outgoing request.
+
+        Returns:
+            Nothing.
+        """
+        if request.url.endswith("/surface"):
+            self.surfaces.append(request.post_data_json["request"])
 
     def _on_response(self, response) -> None:
         """Keep the body of refused requests, which names the reason.
@@ -177,7 +92,8 @@ class Run:
         Returns:
             Nothing.
         """
-        if response.status >= 400:
+        # A replaced preview request is part of normal slider use.
+        if response.status >= 400 and response.status != 409:
             self.errors.append(f"{response.status} {response.url}: {response.text()}")
 
     def _on_console(self, message) -> None:
@@ -189,15 +105,17 @@ class Run:
         Returns:
             Nothing.
         """
-        if message.type in ("error", "warning"):
-            self.errors.append(f"{message.type}: {message.text}")
+        text = message.text
+        # Software GL reports its own slowness; 409 is the replaced request.
+        harmless = "GPU stall" in text or "409 (Conflict)" in text
+        if message.type in ("error", "warning") and not harmless:
+            self.errors.append(f"{message.type}: {text}")
 
-    def check(self, step: str, full_page: bool = True) -> None:
-        """Audit the visible page and take a screenshot.
+    def check(self, step: str) -> None:
+        """Audit the visible page and take a screenshot of the window.
 
         Args:
             step: Label of the state.
-            full_page: Capture beyond the viewport.
 
         Returns:
             Nothing.
@@ -205,152 +123,325 @@ class Run:
         self.page.wait_for_timeout(300)
         audit = self.page.evaluate(AUDIT)
         self.lowest = min(self.lowest, audit["lowest"])
-        # Collect what breaks the rules.
+        # Worst value of all states.
         self.smallest = min(self.smallest, audit["smallest"])
         for text in audit["problems"] + audit["small"]:
             self.findings.append(f"{step}: {text}")
         if audit["overflow"] > 0:
             # Horizontal scrolling would hide content.
             self.findings.append(f"{step}: overflows by {audit['overflow']} px")
-        path = self.out / f"{self.name}-{step}.png"
-        # CSS pixels keep tall pages below the texture limit of software GL.
-        self.page.screenshot(path=path, full_page=full_page, scale="css")
+        # CSS pixels keep the pictures small.
+        self.page.screenshot(path=self.out / f"{self.name}-{step}.png", scale="css")
 
-    def walk(self, url: str, logo: Path) -> None:
-        """Upload, adjust, build and download using the keyboard only.
+    def check_main(self, step: str) -> None:
+        """The main button must be in the window and free.
+
+        Args:
+            step: Label of the state.
+
+        Returns:
+            Nothing.
+        """
+        problem = self.page.evaluate(MAIN_VISIBLE)
+        if problem:
+            self.findings.append(f"{step}: {problem}")
+
+    def tab_to(self, selector: str) -> None:
+        """Press Tab until the wanted control has the focus; none may be covered.
+
+        Args:
+            selector: CSS selector of the control.
+
+        Returns:
+            Nothing.
+
+        Raises:
+            AssertionError: The control cannot be reached by keyboard.
+        """
+        matches = "s => document.activeElement?.matches(s) ?? false"
+        for _ in range(MAX_TABS):
+            if self.page.evaluate(matches, selector):
+                return
+            self.page.keyboard.press("Tab")
+            # One frame for the page to scroll the control free.
+            self.page.wait_for_timeout(30)
+            covered = self.page.evaluate(COVERED)
+            if covered and covered not in self.findings:
+                self.findings.append(covered)
+        # The walk would otherwise loop for ever.
+        raise AssertionError(f"not reachable by keyboard: {selector}")
+
+    def press(self, key: str, times: int = 1) -> None:
+        """Press a key a number of times.
+
+        Args:
+            key: Playwright key name.
+            times: Repetitions.
+
+        Returns:
+            Nothing.
+        """
+        for _ in range(times):
+            self.page.keyboard.press(key)
+
+    def surfaces_done(self) -> int:
+        """Count the models the page has taken over.
+
+        Returns:
+            Number of answers.
+        """
+        return int(self.page.get_attribute("#canvas-box", "data-surfaces") or 0)
+
+    def settle(self, above: int = -1) -> None:
+        """Wait until the model shows the current settings.
+
+        Args:
+            above: Wait for more answers than this.
+
+        Returns:
+            Nothing.
+        """
+        self.page.wait_for_function(SETTLED, arg=above, timeout=60_000)
+        # One frame for the picture itself.
+        self.page.wait_for_timeout(150)
+
+    def model_picture(self) -> bytes:
+        """What the canvas shows now.
+
+        Returns:
+            PNG bytes.
+        """
+        return self.page.locator("#canvas-box").screenshot()
+
+    def open_example(self, url: str) -> None:
+        """Start with one key press on an example drawing.
 
         Args:
             url: Server address.
-            logo: Image to upload.
 
         Returns:
             Nothing.
         """
         page = self.page
         page.goto(url)
-        page.wait_for_selector("#printer option", state="attached")
-        # Step 1 before any input.
-        self.check("1-choose")
-        tab_to(page, "#choose-file")
-        page.keyboard.press("Enter")
-        for _ in range(50):
-            # The chooser event arrives shortly after the key.
-            if self.choosers:
-                break
-            page.wait_for_timeout(100)
-        assert self.choosers, "Enter did not open the file chooser"
-        # Choosing the file starts the upload.
-        self.choosers[0].set_files(logo)
-        page.wait_for_selector("#image-after[src]")
-        page.wait_for_function("() => document.activeElement?.id === 'heading-2'")
-        self.check("2-colours")
-        # What is visible without scrolling.
-        self.check("2-window", full_page=False)
-        self._adjust()
-        tab_to(page, "#start-build")
-        page.keyboard.press("Enter")
-        # The fake build takes a few seconds.
-        page.wait_for_selector("#result-box:not([hidden])", timeout=60_000)
-        self.check("3-download")
-        self._download()
+        page.wait_for_selector("body[data-ready]")
+        # The start page before any input.
+        self.check("1-start")
+        self.tab_to('[data-example="coat-of-arms"]')
+        self.press("Enter")
+        page.wait_for_selector("#workspace:not([hidden])")
+        # Wait for the first model.
+        self.settle(0)
+        self.check("2-workspace")
+        self.check_main("workspace")
 
-    def _adjust(self) -> None:
-        """Change variant, colours and size by keyboard.
+    def use_sliders(self) -> None:
+        """Arrow keys change the request and the model.
 
         Returns:
             Nothing.
         """
         page = self.page
-        # Arrow keys move within a radio group.
-        tab_to(page, "#preview-swap")
-        page.keyboard.press("ArrowDown")
-        assert page.is_checked("#preview-parts")
-        count = page.locator("#colour-list > li").count()
-        # Reorder with a button.
-        tab_to(page, "button[id$='-down']:not([disabled])")
-        moved = page.evaluate("document.activeElement.id")
-        page.keyboard.press("Enter")
-        # The focus stays with the colour that was moved.
-        focused = page.evaluate("document.activeElement.id")
-        assert focused.split("-")[1] == moved.split("-")[1], (moved, focused)
-        tab_to(page, "#colour-list button[aria-label$='…']")
-        page.keyboard.press("Enter")
-        # Merging removes one entry.
-        assert page.locator("#colour-list > li").count() == count - 1
-        tab_to(page, "#size-200")
-        page.keyboard.press("Space")
-        tab_to(page, "summary")
-        # Opens the advanced settings.
-        page.keyboard.press("Enter")
-        page.wait_for_selector("#image-after[src]")
-        page.wait_for_timeout(1500)
-        self.check("2-adjusted")
+        self.tab_to("#size")
+        before, picture = self.surfaces_done(), page.inner_text("#size-info")
+        # Ten steps of one millimetre.
+        self.press("ArrowRight", 10)
+        self.settle(before)
+        assert self.surfaces[-1]["long_sides_mm"] == [170], self.surfaces[-1]
+        assert page.input_value("#size-value") == "170"
+        # The answer changed the size shown on the model.
+        assert page.inner_text("#size-info") != picture, "size did not reach the model"
+        assert page.get_attribute("#size", "aria-valuetext") == "170 Millimeter"
+        self.check_main("size slider")
+        self.tab_to("#height")
+        # State before the change.
+        before, shot = self.surfaces_done(), self.model_picture()
+        height = number(page.input_value("#height-value"))
+        # The height is computed in the browser, before any answer.
+        self.press("ArrowRight", 8)
+        assert number(page.input_value("#height-value")) > height
+        page.wait_for_timeout(100)
+        assert self.model_picture() != shot, "relief height did not change the model"
+        # The server then confirms the estimate.
+        self.settle(before)
+        assert self.surfaces[-1]["relief_scale"] > 1.5, self.surfaces[-1]
+        self.check("2-sliders")
+        self.check_main("height slider")
 
-    def _download(self) -> None:
-        """Save the ZIP and open the 3D view by keyboard.
+    def use_undo(self) -> None:
+        """Ctrl+Z takes the last change back.
 
         Returns:
             Nothing.
         """
         page = self.page
-        tab_to(page, "#download-all")
-        with page.expect_download() as download:
-            # Keyboard download of the archive.
-            page.keyboard.press("Enter")
-        assert download.value.suggested_filename == "logo_all.zip"
-        tab_to(page, "#viewer-choices button")
-        page.keyboard.press("Enter")
-        # The canvas appears with the model.
-        page.wait_for_selector("#viewer-stage:not([hidden])")
-        tab_to(page, "#viewer-canvas")
+        scale = self.surfaces[-1]["relief_scale"]
+        before = self.surfaces_done()
+        # Undo the last slider change.
+        self.press("Control+z")
+        self.settle(before)
+        assert self.surfaces[-1]["relief_scale"] < scale, "undo changed nothing"
+        assert page.evaluate("document.activeElement.id") == "height"
+
+    def use_views_and_colours(self) -> None:
+        """Switch the variant and edit the colours by keyboard.
+
+        Returns:
+            Nothing.
+        """
+        page = self.page
+        self.tab_to("#view-swap")
+        before = self.surfaces_done()
+        # Next radio button of the switch.
+        self.press("ArrowRight")
+        self.settle(before)
+        assert page.is_checked("#view-parts")
+        self.check("3-parts")
+        # Turn, tilt and zoom without a mouse.
+        self.tab_to("#viewer-canvas")
+        view = page.get_attribute("#viewer-canvas", "data-view")
         for key in ("ArrowRight", "ArrowDown", "+"):
-            page.keyboard.press(key)
-        # Turned, tilted and zoomed.
-        self.check("3-viewer")
-        page.locator("#viewer-canvas").screenshot(path=self.out / f"{self.name}-3d.png")
-        # The language switch rewrites static and generated texts.
-        page.click("[data-language='en']")
-        assert page.inner_text("#heading-3") == "Download"
-        self.check("3-english")
-        page.click("[data-language='de']")
-        # And back to German.
-        assert page.inner_text("#heading-3") == "Herunterladen"
+            self.press(key)
+        # Drawing happens in the next frame.
+        page.wait_for_timeout(200)
+        assert page.get_attribute("#viewer-canvas", "data-view") != view
+        self.tab_to("#view-reset")
+        self.press("Enter")
+        # Colours before editing.
+        count = page.locator("#colour-list > li").count()
+        self.tab_to("#colour-list button")
+        self.press("Enter")
+        page.wait_for_selector("#colour-options:not([hidden])")
+        # Reorder the opened colour.
+        self.tab_to("#colour-up")
+        self.press("Enter")
+        # The focus stays with the moved colour's buttons.
+        focused = page.evaluate("document.activeElement.id")
+        assert focused in ("colour-up", "colour-down"), focused
+        self.check("3-colours")
+        self.check_main("colour options")
+        # Two colours cannot be merged further.
+        if count > 2:
+            self.tab_to("#colour-merge")
+            self.press("Enter")
+            assert page.locator("#colour-list > li").count() == count - 1
+        # Let the model catch up.
+        self.settle()
+        self.tab_to("#more summary")
+        self.press("Enter")
+        self.check("3-more")
+        # Opening "more" must not move the button away.
+        self.check_main("more")
+
+    def build_and_download(self) -> None:
+        """Build all variants and save the recommended file and the ZIP.
+
+        Returns:
+            Nothing.
+        """
+        page = self.page
+        self.tab_to("#start-build")
+        self.press("Enter")
+        # A fast build may be done already.
+        page.wait_for_selector("#progress-box:not([hidden]), #result:not([hidden])")
+        self.check_main("building")
+        page.wait_for_selector("#result:not([hidden])", timeout=BUILD_TIMEOUT_MS)
+        page.wait_for_function("() => document.activeElement?.id === 'result-heading'")
+        # Picture of the download area.
+        self.check("4-download")
+        self.check_main("download")
+        for selector in ("#download-best", "#download-all"):
+            self.tab_to(selector)
+            # Keyboard download.
+            with page.expect_download() as download:
+                self.press("Enter")
+            name = download.value.suggested_filename
+            assert name.startswith("coat-of-arms_"), name
+
+    def switch_language(self) -> None:
+        """The language switch rewrites static and generated texts.
+
+        Returns:
+            Nothing.
+        """
+        page = self.page
+        page.click("#language")
+        button = page.inner_text("#start-build")
+        # The button text follows the language.
+        assert button in ("Make print files", "Make them again"), button
+        assert page.inner_text("label[for=size]") == "Size"
+        self.settle()
+        self.check("5-english")
+        # Switch back to German.
+        page.click("#language")
+        assert page.inner_text("label[for=size]") == "Größe"
+
+    def walk(self, url: str) -> None:
+        """The whole journey.
+
+        Args:
+            url: Server address.
+
+        Returns:
+            Nothing.
+        """
+        self.open_example(url)
+        self.use_sliders()
+        self.use_undo()
+        # Then variant, camera and colours.
+        self.use_views_and_colours()
+        self.build_and_download()
+        self.switch_language()
+
+    def heights(self) -> list[int]:
+        """Page height and height of the control column.
+
+        Returns:
+            Two numbers in CSS pixels.
+        """
+        return self.page.evaluate(HEIGHTS)
 
 
-def without_webgl(browser_type, launch: dict, url: str, logo: Path) -> list[str]:
-    """Check that the downloads work when the browser has no 3D.
+def one_pass(browser, name: str, url: str, out: Path) -> bool:
+    """Run one viewport and print its result.
 
     Args:
-        browser_type: Playwright chromium.
-        launch: Launch options.
+        browser: Launched browser.
+        name: Key of VIEWS.
         url: Server address.
-        logo: Image to upload.
+        out: Screenshot folder.
 
     Returns:
-        Error messages, empty on success.
+        True when something was found.
     """
-    browser = browser_type.launch(**launch, args=["--disable-3d-apis"])
-    page = browser.new_page(locale="en-GB")
-    errors: list[str] = []
-    # A script error would break the downloads.
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(url)
-    page.wait_for_selector("#printer option", state="attached")
-    page.set_input_files("#file-input", logo)
-    # Same flow with the mouse.
-    page.wait_for_selector("#image-after[src]")
-    page.click("#start-build")
-    page.wait_for_selector("#result-box:not([hidden])", timeout=60_000)
-    page.click("#viewer-choices button")
-    # The page explains why there is no 3D.
-    page.wait_for_function(
-        "() => document.getElementById('viewer-state').textContent.includes('WebGL')"
+    size, scale, scheme = VIEWS[name]
+    context = browser.new_context(
+        viewport={"width": size[0], "height": size[1]},
+        device_scale_factor=scale,
+        color_scheme=scheme,
+        locale="de-DE",
+        accept_downloads=True,
     )
-    if not page.is_hidden("#viewer-stage"):
-        errors.append("viewer stage visible without WebGL")
-    browser.close()
-    # An empty list means the fallback works.
-    return errors
+    run = Run(context.new_page(), name, out)
+    try:
+        run.walk(url)
+    except Exception:
+        # Show what the browser saw before the walk stopped.
+        print(f"{name} stopped; findings: {run.findings} console: {run.errors}")
+        run.page.screenshot(path=out / f"{name}-failed.png")
+        raise
+    page_height, column_height = run.heights()
+    # One summary line per viewport.
+    print(
+        f"{name}: contrast >= {run.lowest:.1f}, text >= {run.smallest:.1f} px, "
+        f"page height {page_height} px (controls {column_height} px), "
+        f"{len(run.findings)} findings, {len(run.errors)} errors"
+    )
+    for line in run.findings + run.errors:
+        print(f"  {line}")
+    context.close()
+    # Anything found fails the run.
+    return bool(run.findings or run.errors)
 
 
 def main() -> int:
@@ -361,51 +452,32 @@ def main() -> int:
     """
     parser = argparse.ArgumentParser(description="browser check of the interface")
     parser.add_argument("--out", type=Path, required=True, help="screenshot folder")
-    # Without a path Playwright uses its own download.
     parser.add_argument("--chromium", help="path of an installed Chromium")
+    # Both switches change what is checked.
     parser.add_argument("--url", help="check a running server instead of the fakes")
-    # Screenshots go where the caller wants.
+    parser.add_argument("--measure", action="store_true", help="time the sliders")
+    parser.add_argument("--view", choices=VIEWS, action="append", help="only these")
     arguments = parser.parse_args()
+    # Screenshots go where the caller wants.
     arguments.out.mkdir(parents=True, exist_ok=True)
     launch = {"executable_path": arguments.chromium} if arguments.chromium else {}
     failed = False
     with tempfile.TemporaryDirectory() as work, sync_playwright() as playwright:
-        logo = make_logo(Path(work) / "logo.png")
         # A given server is checked as it is, for example with the real engine.
         process, url = None, arguments.url
         if not url:
             process, url = start_server(Path(work) / "data")
         try:
-            gpu = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
-            browser = playwright.chromium.launch(**launch, args=gpu)
-            for name, (size, scale, scheme) in VIEWS.items():
-                context = browser.new_context(
-                    viewport={"width": size[0], "height": size[1]},
-                    device_scale_factor=scale,
-                    color_scheme=scheme,
-                    locale="de-DE",
-                    accept_downloads=True,
-                )
-                run = Run(context.new_page(), name, arguments.out)
-                try:
-                    run.walk(url, logo)
-                except Exception:
-                    # Show what the browser saw before the walk stopped.
-                    print(f"{name} stopped; console: {run.errors}")
-                    run.page.screenshot(path=arguments.out / f"{name}-failed.png")
-                    raise
-                print(
-                    f"{name}: contrast >= {run.lowest:.1f}, text >= {run.smallest:.1f}"
-                    f" px, {len(run.findings)} findings, {len(run.errors)} errors"
-                )
-                # Print every finding for the report.
-                for line in run.findings + run.errors:
-                    print(f"  {line}")
-                failed = failed or bool(run.findings or run.errors)
-                context.close()
-            # The WebGL check starts its own browser.
+            browser = playwright.chromium.launch(**launch, args=GPU)
+            for name in arguments.view or VIEWS:
+                failed = one_pass(browser, name, url, arguments.out) or failed
+            # Timing runs in its own page.
+            if arguments.measure:
+                page = browser.new_page(locale="de-DE")
+                measure(Run(page, "measure", arguments.out), url)
             browser.close()
-            errors = without_webgl(playwright.chromium, launch, url, logo)
+            # Separate browser without 3D.
+            errors = without_webgl(playwright.chromium, launch, url, arguments.out)
             print(f"without WebGL: {len(errors)} errors {errors}")
             failed = failed or bool(errors)
         finally:

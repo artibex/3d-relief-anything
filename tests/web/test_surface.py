@@ -1,0 +1,199 @@
+"""The surface route behind the live 3D view and the warm workers that serve it."""
+from __future__ import annotations
+
+import gzip  # compressed answer
+import json  # header of the binary form
+import struct  # header length
+import time  # waiting for the slow request
+from concurrent.futures import ThreadPoolExecutor  # overlapping requests
+
+import numpy as np  # pixel arrays
+import pytest  # parameters
+
+from relief_anything.web import warm
+
+from .conftest import is_alive, recorded_pids, wait_until
+from .test_api import error_code, relief_request, running_app, upload
+
+
+def decode(body: bytes) -> tuple[dict, np.ndarray, np.ndarray]:
+    """Read the binary surface like the page does.
+
+    Args:
+        body: Answer of the route.
+
+    Returns:
+        (header, levels, texture).
+    """
+    assert body[:4] == b"RLS1"
+    length = struct.unpack("<I", body[4:8])[0]
+    header = json.loads(body[8 : 8 + length])
+    # The header tells the shape of both arrays.
+    shape = (header["height"], header["width"])
+    pixels = np.frombuffer(body, np.uint8, offset=8 + length)
+    # Levels first, then the texture, and nothing after them.
+    assert pixels.size == 2 * shape[0] * shape[1] and (8 + length) % 4 == 0
+    levels, texture = np.split(pixels, 2)
+    return header, levels.reshape(shape), texture.reshape(shape)
+
+
+def surface(client, uploaded: dict, **changes):
+    """Ask for the surface of the "swap" variant.
+
+    Args:
+        client: Test client.
+        uploaded: Answer of the upload.
+        changes: Request fields.
+
+    Returns:
+        The response.
+    """
+    body = {"request": relief_request(uploaded, **changes), "variant": "swap"}
+    return client.post(f"/api/uploads/{uploaded['id']}/surface", json=body)
+
+
+def workers(pid_dir) -> set[int]:
+    """Processes that ran a task of the fake engine.
+
+    Args:
+        pid_dir: Folder of the recorded ids.
+
+    Returns:
+        Process ids.
+    """
+    return set(recorded_pids(pid_dir, "worker"))
+
+
+def test_surface_has_header_and_arrays(tmp_path):
+    """Heights, colours and both pixel arrays arrive, compressed on the wire."""
+    with running_app(tmp_path / "data") as client:
+        uploaded = upload(client).json()
+        response = surface(client, uploaded, long_sides_mm=[100], relief_scale=2)
+        # A successful, compressed answer.
+        assert response.status_code == 200, response.text
+        assert response.headers["content-encoding"] == "gzip"
+        header, levels, texture = decode(response.content)
+    assert max(header["size_mm"]) == pytest.approx(100)
+    # Levels are sorted from the base upwards.
+    assert header["tops_mm"] == sorted(header["tops_mm"])
+    assert len(header["level_filaments"]) == len(header["tops_mm"])
+    # Outside pixels are marked, inside pixels name a level.
+    assert set(np.unique(levels)) <= {*range(len(header["tops_mm"])), 255}
+    assert texture.max() > 0 and len(header["filament_hexes"]) >= 3
+
+
+def test_surface_without_gzip(tmp_path):
+    """A client that does not accept gzip gets the plain body."""
+    with running_app(tmp_path / "data") as client:
+        uploaded = upload(client).json()
+        body = {"request": relief_request(uploaded), "variant": "two"}
+        # Ask without accepting compression.
+        response = client.post(
+            f"/api/uploads/{uploaded['id']}/surface",
+            json=body,
+            headers={"accept-encoding": "identity"},
+        )
+    assert "content-encoding" not in response.headers
+    assert decode(response.content)[0]["level_filaments"] == [0, 1]
+    assert gzip.compress(response.content)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"relief_scale": 0.5},
+        {"relief_scale": 3.5},
+        {"texture_mm": 2},
+        {"texture_mm": -0.1},
+        {"texture": True},
+    ],
+)
+def test_surface_bounds(tmp_path, changes):
+    """The new fields have limits and the old switch is gone."""
+    with running_app(tmp_path / "data") as client:
+        uploaded = upload(client).json()
+        assert error_code(surface(client, uploaded, **changes)) == "invalid_request"
+
+
+def test_worker_is_reused_and_recycled(tmp_path, pid_dir, monkeypatch):
+    """One process serves many calls and is replaced after its share."""
+    monkeypatch.setattr(warm, "MAX_CALLS", 4)
+    with running_app(tmp_path / "data", parallel_previews=1) as client:
+        uploaded = upload(client).json()
+        for _ in range(3):
+            assert surface(client, uploaded).status_code == 200
+        # Upload and three surfaces ran in the same process.
+        first = workers(pid_dir)
+        assert len(first) == 1
+        assert surface(client, uploaded).status_code == 200
+        assert len(workers(pid_dir)) == 2
+        # The retired process is gone.
+        wait_until(lambda: not is_alive(next(iter(first))), 5)
+
+
+@pytest.mark.parametrize(
+    ("fault", "code"),
+    [("crash", "worker_crashed"), ("hang", "time_limit"), ("memory", "memory_limit")],
+)
+def test_failed_worker_is_replaced(tmp_path, pid_dir, fault_file, fault, code):
+    """A crash or a limit costs one worker; the next call succeeds."""
+    limits = {"preview_timeout_s": 4, "preview_memory_mb": 1024}
+    with running_app(tmp_path / "data", parallel_previews=1, **limits) as client:
+        uploaded = upload(client).json()
+        # Remember the worker that is about to fail.
+        old = workers(pid_dir)
+        fault_file.write_text(fault)
+        assert error_code(surface(client, uploaded)) == code
+        wait_until(lambda: not any(map(is_alive, old)), 5)
+        # The fault is over for the replacement.
+        fault_file.write_text("")
+        assert surface(client, uploaded).status_code == 200
+        assert len(workers(pid_dir)) == 2
+
+
+def test_waiting_request_is_superseded(tmp_path, fault_file):
+    """Of two waiting calls of one upload only the newest is computed."""
+    limits = {"preview_timeout_s": 3, "parallel_previews": 1}
+    with running_app(tmp_path / "data", **limits) as client:
+        uploaded = upload(client).json()
+        fault_file.write_text("hang")
+        with ThreadPoolExecutor() as pool:
+            # The first call blocks the only worker until its time limit.
+            running = pool.submit(surface, client, uploaded)
+            time.sleep(0.8)
+            older = pool.submit(surface, client, uploaded)
+            time.sleep(0.5)
+            # Only the newest call must still work.
+            fault_file.write_text("")
+            newest = surface(client, uploaded)
+            assert error_code(running.result()) == "time_limit"
+            assert error_code(older.result()) == "superseded"
+        # It was computed after the blocked one.
+        assert newest.status_code == 200
+
+
+def test_uploads_do_not_mix(tmp_path):
+    """One warm worker answers every user with the picture of their upload."""
+    with running_app(tmp_path / "data", parallel_previews=1) as client:
+        first, second = upload(client).json(), upload(client).json()
+        sizes = {first["id"]: 60, second["id"]: 90}
+        with ThreadPoolExecutor(8) as pool:
+            calls = [
+                (size, pool.submit(surface, client, up, long_sides_mm=[size]))
+                for up, size in [(first, 60), (second, 90)] * 3
+            ]
+            for size, call in calls:
+                response = call.result()
+                # A superseded call is fine, a foreign answer is not.
+                if response.status_code == 200:
+                    assert max(decode(response.content)[0]["size_mm"]) == size
+        assert len(sizes) == 2
+
+
+def test_sliders_do_not_hit_the_rate_limit(tmp_path):
+    """Live routes have their own, larger budget."""
+    with running_app(tmp_path / "data", rate_per_minute=20) as client:
+        uploaded = upload(client).json()
+        codes = {surface(client, uploaded).status_code for _ in range(60)}
+    # Not a single refusal among sixty calls.
+    assert codes == {200}

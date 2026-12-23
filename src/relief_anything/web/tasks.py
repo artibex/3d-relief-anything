@@ -6,7 +6,6 @@ They are module-level functions so a spawned process can import them.
 from __future__ import annotations
 
 import zipfile  # "everything" download
-from functools import partial  # bind the job folder to the hook
 from pathlib import Path  # files
 
 from relief_anything.build import Backends, load_backend, run_build
@@ -19,10 +18,10 @@ from relief_anything.contracts import (
     ReliefRequest,
     VariantId,
 )
-from relief_anything.web.model3d import viewer_path, write_viewer_file
 
 # Limits for the build.
 from relief_anything.web.settings import Settings
+from relief_anything.web.surface import encode_surface
 
 STEM = "relief"  # start of every stored file name; never user text
 ARCHIVE_NAME = "all.zip"  # everything of one job
@@ -71,6 +70,29 @@ def preview_task(
     """
     engine = load_backend(backends.engine)
     return engine.render_preview(image_path, request, variant)
+
+
+def surface_task(
+    _report: ProgressCallback,
+    backends: Backends,
+    image_path: Path,
+    request: ReliefRequest,
+    variant: VariantId,
+) -> bytes:
+    """Compute the height picture of a variant for the 3D view.
+
+    Args:
+        _report: Unused progress callback.
+        backends: Engine module name.
+        image_path: Stored upload.
+        request: Choices of the user.
+        variant: Variant to show.
+
+    Returns:
+        Binary body of the surface route.
+    """
+    engine = load_backend(backends.engine)
+    return encode_surface(engine.preview_surface(image_path, request, variant))
 
 
 def download_name(slug: str, stored_name: str) -> str:
@@ -127,7 +149,7 @@ def build_task(
         slug: Harmless image name for the downloads.
 
     Returns:
-        {"files": [...], "warnings": [...], "models": [...]}.
+        {"files": [...], "warnings": [...]}.
 
     Raises:
         ReliefError: Expected failure, or a file outside the output folder.
@@ -141,7 +163,6 @@ def build_task(
         lambda fraction, step: report(fraction * BUILD_SHARE, step),
         settings=settings,
         backends=backends,
-        after_variant=partial(write_viewer_file, job_dir),
     )
     # Downloads are served from this folder only.
     if any(output.path.resolve().parent != out_dir for output in result.files):
@@ -159,5 +180,4 @@ def build_task(
         }
         for output in result.files
     ]
-    models = [v for v in request.variants if viewer_path(job_dir, v).is_file()]
-    return {"files": files, "warnings": result.warnings, "models": models}
+    return {"files": files, "warnings": result.warnings}

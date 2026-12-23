@@ -13,6 +13,7 @@ STATUS_BY_CODE = {
     "not_found": 404,
     "forbidden_origin": 403,
     "job_not_finished": 409,
+    "superseded": 409,  # a newer preview request replaced this one
     "file_too_large": 413,
     "too_many_pixels": 413,
     "unsupported_type": 415,

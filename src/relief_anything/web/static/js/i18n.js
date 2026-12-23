@@ -51,6 +51,10 @@ export function translatePage(root = document) {
     // Plain text content of marked elements.
     element.textContent = t(element.dataset.i18n);
   });
+  root.querySelectorAll("[data-i18n-title]").forEach((element) => {
+    // Sighted mouse users read the name of a sign button here.
+    element.title = t(element.dataset.i18nTitle);
+  });
   root.querySelectorAll("[data-i18n-alt]").forEach((element) => {
     element.alt = t(element.dataset.i18nAlt);
   });
@@ -59,8 +63,16 @@ export function translatePage(root = document) {
     // Accessible names are translated as well.
     element.setAttribute("aria-label", t(element.dataset.i18nLabel));
   });
+  // The language button offers the other language, in that language's words.
+  const other = language === "de" ? ["en", "EN", "English"] : ["de", "DE", "Deutsch"];
   document.querySelectorAll("[data-language]").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.language === language));
+    const [code, short, name] = other;
+    // Pressing it switches to the offered language.
+    Object.assign(button.dataset, { language: code });
+    button.lang = code;
+    button.textContent = short;
+    // Short text and full name together.
+    button.setAttribute("aria-label", `${short}, ${name}`);
   });
 }
 

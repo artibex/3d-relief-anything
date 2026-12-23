@@ -58,6 +58,41 @@ def _bed(text: str) -> tuple[float, float]:
         raise argparse.ArgumentTypeError("write the bed as 220x220") from None
 
 
+def _bounded(low: float, high: float):
+    """Make an argument type for a number within limits.
+
+    Args:
+        low: Smallest value.
+        high: Largest value.
+
+    Returns:
+        Function that parses the text of an option.
+    """
+
+    def parse(text: str) -> float:
+        """Parse and check one value.
+
+        Args:
+            text: Value of the option.
+
+        Returns:
+            The number.
+
+        Raises:
+            argparse.ArgumentTypeError: No number or outside the limits.
+        """
+        try:
+            number = float(text)
+        except ValueError:
+            number = None
+        # NaN fails both comparisons and is refused as well.
+        if number is None or not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"a number from {low:g} to {high:g}")
+        return number
+
+    return parse
+
+
 def _add_build_options(parser: argparse.ArgumentParser) -> None:
     """Define the options of the build command.
 
@@ -101,7 +136,16 @@ def _add_build_options(parser: argparse.ArgumentParser) -> None:
     # Shape of the plate.
     parser.add_argument("--frame", type=float, default=0.0, help="raised rim in mm")
     parser.add_argument(
-        "--no-texture", action="store_true", help="no shading in the top colour"
+        "--texture",
+        type=_bounded(0.0, 1.5),
+        default=0.6,
+        help="surface structure in mm, 0 to 1.5 (0 = flat)",
+    )
+    parser.add_argument(
+        "--relief",
+        type=_bounded(1.0, 3.0),
+        default=1.0,
+        help="relief height factor, 1 to 3",
     )
 
 
@@ -199,7 +243,8 @@ def build(arguments: argparse.Namespace, backends) -> int:
         outline=arguments.outline,
         margin_mm=arguments.margin,
         frame_mm=arguments.frame,
-        texture=not arguments.no_texture,
+        texture_mm=arguments.texture,
+        relief_scale=arguments.relief,
     )
     last_line = ""
 

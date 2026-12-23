@@ -25,13 +25,14 @@ from relief_anything.web import routes_jobs, routes_uploads
 
 # Parts of the service that the factory connects.
 from relief_anything.web.errors import ApiError, error_response
-from relief_anything.web.jobs import JobManager, QuickRunner
+from relief_anything.web.jobs import JobManager
 from relief_anything.web.middleware import GuardMiddleware
 from relief_anything.web.services import Services, services_of
 
 # Configuration and data folder.
 from relief_anything.web.settings import Settings
 from relief_anything.web.storage import Storage
+from relief_anything.web.warm import PreviewPool
 
 LOG = logging.getLogger("relief_anything")  # server log
 STATIC_DIR = Path(__file__).parent / "static"  # page, scripts, styles
@@ -240,7 +241,7 @@ def create_app(
         backends,
         storage,
         JobManager(settings, storage, backends),
-        QuickRunner(settings),
+        PreviewPool(settings),
     )
     app.add_middleware(GuardMiddleware, settings=settings)
     # Same JSON error shape for all routes.
