@@ -63,8 +63,9 @@ The [`examples/`](examples/) folder has drawings to try.
 A second image, tagged `…-photo-ai`, can **cut out the subject** of a photo, so a
 busy background does not end up in the relief. It uses the ready-made model
 [BiRefNet-lite](https://github.com/ZhengPeng7/BiRefNet), which is part of the
-image: nothing is downloaded while it runs. It only works when you ask for it,
-one photo at a time.
+image: nothing is downloaded while it runs. The page then offers **Cut out
+subject** for photos, with a way back to the original background. The model only
+runs when you ask for it, one photo at a time.
 
 ```sh
 make up PHOTO_AI=1          # published image latest-photo-ai, 12 GB memory limit
@@ -273,8 +274,8 @@ Fotos werden auf wenige Farbflächen reduziert; Logos und Wappen gelingen
 deutlich besser.
 
 **Foto-KI (optional):** `make up PHOTO_AI=1` startet das Image mit dem Zusatz
-`-photo-ai` (ohne make: die `.env`-Zeile oben unter *Photo AI*). Es stellt das
-Motiv eines Fotos frei, braucht etwa 8 GB freien Arbeitsspeicher, 15 bis 60 s je
+`-photo-ai` (ohne make: die `.env`-Zeile oben unter *Photo AI*). Mit *Motiv
+freistellen* entfernt es den Hintergrund eines Fotos, braucht etwa 8 GB freien Arbeitsspeicher, 15 bis 60 s je
 Bild und rund 200 MB mehr Download. Die Höhen des Reliefs werden dadurch nicht
 besser, und bei Landschaften hilft es nicht. Die Gewichte stehen unter der
 MIT-Lizenz; trainiert wurden sie u. a. mit DIS5K, dessen Nutzungsbedingungen nur
