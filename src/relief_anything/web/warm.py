@@ -17,7 +17,7 @@ import threading  # pool state and shutdown
 import time  # deadlines
 from collections.abc import Callable  # task functions
 from concurrent.futures import ThreadPoolExecutor  # one thread per worker
-from dataclasses import dataclass, replace  # ticket record, adjusted limits
+from dataclasses import dataclass  # ticket record
 
 from relief_anything.web import resources
 from relief_anything.web.errors import ApiError
@@ -38,9 +38,6 @@ from relief_anything.web.settings import Settings
 
 MAX_CALLS = 200  # a worker is replaced afterwards, so nothing piles up
 BUSY_RETRY_SECONDS = 2  # advice to a client that found the queue full
-# Allocators of a long-lived process reserve far more than they use (about 3 GB
-# after one SVG). The resident size is watched; the kernel limit is only the backstop.
-ADDRESS_BACKSTOP = 4
 # A worker is not reused when its task ended with one of these codes.
 SPOILED_CODES = frozenset({"memory_limit", "internal_error"})
 
@@ -72,8 +69,7 @@ def _warm_main(connection, parent_pid: int, limits: Limits, threads: int) -> Non
     # The own group lets the server end everything this worker starts.
     os.setsid()
     watch_parent(parent_pid, True)
-    backstop = replace(limits, memory_mb=limits.memory_mb * ADDRESS_BACKSTOP)
-    apply_limits(backstop, threads)
+    apply_limits(limits, threads)
     # One call after the other until the server closes the pipe.
     while True:
         try:

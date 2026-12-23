@@ -56,7 +56,7 @@ class Limits:
     timeout_s: float = 0
     memory_mb: int = 0  # resident memory of all workers and their children
     file_mb: int = 0  # largest file a worker may write
-    data_factor: int = 1  # kernel limit of a worker, as multiple of memory_mb
+    data_factor: int = 4  # kernel limit / memory_mb; threads reserve unused memory
 
 
 def process_tree(root_pid: int) -> list[int]:

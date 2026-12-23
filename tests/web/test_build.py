@@ -4,6 +4,7 @@ from __future__ import annotations
 import os  # current process id
 from pathlib import Path  # output folders
 
+import numpy as np  # memory reservation
 import pytest  # fixtures and raises
 
 from relief_anything import build  # unit under test
@@ -218,6 +219,20 @@ def test_worker_thread_pools_are_capped():
             report_threads, (name,), processes.Limits(), threads=3
         )
         assert value == "3"
+
+
+def reserve_memory(report, megabytes: int) -> int:
+    """Reserve memory without using it, as thread pools do (runs in the child)."""
+    return np.empty(megabytes * processes.MEGABYTE, np.uint8).nbytes
+
+
+def test_reserved_memory_is_not_counted_as_used():
+    """Many threads on a photo once aborted builds that used 0.6 of 3 GB."""
+    limits = processes.Limits(memory_mb=512)
+    assert processes.run_isolated(reserve_memory, (1024,), limits) == 1024**3
+    # The kernel still stops a single absurd request.
+    with pytest.raises(ReliefError, match="memory_limit"):
+        processes.run_isolated(reserve_memory, (4096,), limits)
 
 
 @pytest.mark.parametrize(

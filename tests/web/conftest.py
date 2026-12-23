@@ -67,7 +67,8 @@ def is_alive(pid: int) -> bool:
     """
     try:
         state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # Gone before, or while, the file was read.
         return False
     # A zombie has ended and only waits to be reaped.
     return state != "Z"
