@@ -291,8 +291,8 @@ function connectModules() {
 async function start() {
   translatePage();
   onLanguageChange(retranslate);
-  document.querySelectorAll("[data-language]").forEach((button) => {
-    button.addEventListener("click", () => setLanguage(button.dataset.language));
+  byId("language").addEventListener("click", (event) => {
+    setLanguage(event.currentTarget.dataset.language);
   });
   document.documentElement.lang = currentLanguage();
   connectModules();

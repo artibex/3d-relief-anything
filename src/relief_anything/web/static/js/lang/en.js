@@ -14,7 +14,7 @@ export default {
   analysing: "Looking at the picture …",
   analysed: "The model is ready. {count} colours.",
   heading_work: "Adjust the model",
-  new_image: "Other picture",
+  new_image: "New picture",
   undo: "↶ Undo",
   undone: "Last change undone.",
   view_legend: "View",

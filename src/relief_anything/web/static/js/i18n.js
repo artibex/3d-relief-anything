@@ -63,8 +63,14 @@ export function translatePage(root = document) {
     // Accessible names are translated as well.
     element.setAttribute("aria-label", t(element.dataset.i18nLabel));
   });
+  // The language button offers the other language, in that language's words.
+  const other = language === "de" ? ["en", "EN", "English"] : ["de", "DE", "Deutsch"];
   document.querySelectorAll("[data-language]").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.language === language));
+    const [code, short, name] = other;
+    Object.assign(button.dataset, { language: code });
+    button.lang = code;
+    button.textContent = short;
+    button.setAttribute("aria-label", `${short}, ${name}`);
   });
 }
 

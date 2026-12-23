@@ -363,13 +363,13 @@ class Run:
             Nothing.
         """
         page = self.page
-        page.click("[data-language='en']")
+        page.click("#language")
         button = page.inner_text("#start-build")
         assert button in ("Make print files", "Make them again"), button
         assert page.inner_text("label[for=size]") == "Size"
         self.settle()
         self.check("5-english")
-        page.click("[data-language='de']")
+        page.click("#language")
         assert page.inner_text("label[for=size]") == "Größe"
 
     def walk(self, url: str) -> None:

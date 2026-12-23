@@ -14,7 +14,7 @@ export default {
   analysing: "Das Bild wird untersucht …",
   analysed: "Modell ist da. {count} Farben.",
   heading_work: "Modell anpassen",
-  new_image: "Anderes Bild",
+  new_image: "Neues Bild",
   undo: "↶ Rückgängig",
   undone: "Letzte Änderung zurückgenommen.",
   view_legend: "Ansicht",

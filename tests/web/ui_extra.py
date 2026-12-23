@@ -17,7 +17,7 @@ SURFACES_ABOVE = (
 )
 
 
-def measure(run: Run, url: str) -> None:
+def measure(run, url: str) -> None:
     """Time from a released slider to the model on screen.
 
     Args:
