@@ -6,28 +6,40 @@ outside themselves are refused.
 """
 from __future__ import annotations
 
+import codecs  # decode only a bounded head
 import re  # SVG text checks and download names
 from pathlib import Path  # target folder
 from typing import BinaryIO  # uploaded stream
-from xml.etree import ElementTree  # SVG structure
 
 from PIL import Image  # raster header
 
+from relief_anything.svg_scan import (
+    MAX_SVG_BYTES,
+    SVG_ROOTS,
+    SvgRefused,
+    root_name,
+    scan_svg,
+)
 from relief_anything.web.errors import ApiError  # refusals
 from relief_anything.web.settings import Settings  # size limits
 
 MEGABYTE = 1024 * 1024  # bytes per megabyte
 # File suffix of every accepted kind; the engine reads by this suffix.
 SUFFIXES = {"png": ".png", "jpeg": ".jpg", "webp": ".webp", "svg": ".svg"}
-# Declaration, comments and a DOCTYPE (with or without subset) may precede <svg>.
-SVG_PROLOG = re.compile(
-    r"\A(\s|<\?.*?\?>|<!--.*?-->|<!DOCTYPE[^\[>]*(\[.*?\])?\s*>)*", re.S
-)
+# Every pattern here must stay linear: it sees upload content in the web process.
 XML_DECLARATION = re.compile(r"\A\s*<\?xml\s[^>]*?\?>")
 ENCODING = re.compile(r"encoding\s*=\s*[\"']([^\"']*)")
-# CSS may only point at elements of the same file.
-FOREIGN_CSS = re.compile(r"@import|url\(\s*['\"]?\s*(?!#|['\"\s])", re.I)
+# CSS may only point at elements of the same file; "++" and "?+" never backtrack.
+FOREIGN_CSS = re.compile(r"@import|url\(\s*+(?:['\"]\s*+)?+(?![#'\"\s])", re.I)
 EMBEDDED_RASTER = ("data:image/png", "data:image/jpeg", "data:image/webp")
+# API code of every reason the scanner can name.
+CODE_BY_REFUSAL = {
+    "broken": "invalid_image",
+    "dtd": "invalid_image",
+    "too_deep": "invalid_image",
+    "too_many_elements": "file_too_large",
+    "too_many_pixels": "too_many_pixels",
+}
 
 
 def slug_of(filename: str | None) -> str:
@@ -57,23 +69,47 @@ def sniff_kind(content: bytes) -> str:
     Raises:
         ApiError: The content is none of these.
     """
+    # The first bytes are a signature of each raster format.
     if content.startswith(b"\x89PNG\r\n\x1a\n"):
         return "png"
     if content.startswith(b"\xff\xd8\xff"):
-        # WebP is a RIFF container with its own tag.
         return "jpeg"
+    # WebP is a RIFF container with its own tag.
     if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
         return "webp"
-    try:
-        # Anything else must at least be text to be an SVG.
-        text = content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise ApiError("unsupported_type") from None
-    # After declaration and comments an SVG starts with its root element.
-    start = SVG_PROLOG.match(text).end()
-    if re.match(r"<(svg:)?svg[\s/>]", text[start:]):
+    # Everything else must be an SVG document.
+    if _is_svg_document(content):
         return "svg"
     raise ApiError("unsupported_type")
+
+
+def _is_svg_document(content: bytes) -> bool:
+    """Tell whether a file that is no raster image is an SVG.
+
+    Args:
+        content: Whole file.
+
+    Returns:
+        True when it is text whose root element is svg.
+    """
+    # A larger file cannot pass anyway, so its rest is not even decoded.
+    complete = len(content) <= MAX_SVG_BYTES
+    decoder = codecs.getincrementaldecoder("utf-8-sig")()
+    # The decoder keeps a character that the cut may have split.
+    try:
+        head = decoder.decode(content[:MAX_SVG_BYTES], final=complete)
+    except UnicodeDecodeError:
+        return False
+    # Like check_svg, so that blank lines before the declaration do no harm.
+    declaration = XML_DECLARATION.match(head)
+    if declaration:
+        head = head[declaration.end() :]
+    # None means the parser found no root element.
+    name = root_name(head, complete)
+    if name is not None:
+        return name in SVG_ROOTS
+    # Broken XML that looks like SVG is reported as a damaged image, not as a type.
+    return head.lstrip().startswith("<") and ("<svg" in head or "<svg:svg" in head)
 
 
 def _is_local_reference(value: str) -> bool:
@@ -89,19 +125,65 @@ def _is_local_reference(value: str) -> bool:
     return value.startswith("#") or value.startswith(EMBEDDED_RASTER)
 
 
-def check_svg(content: bytes) -> None:
-    """Refuse SVG files that could read files or expand without bound.
+def _check_attribute(local_name: str, value: str) -> None:
+    """Refuse an attribute that leaves the document.
 
     Args:
-        content: Whole file.
+        local_name: Attribute name without namespace.
+        value: Attribute value.
 
     Returns:
         Nothing.
 
     Raises:
-        ApiError: Broken XML, entities or references to the outside.
+        ApiError: svg_external_reference.
     """
-    text = content.decode("utf-8-sig")
+    if local_name in ("href", "src") and not _is_local_reference(value):
+        raise ApiError("svg_external_reference")
+    # xml:base would turn local references into foreign ones.
+    if local_name == "base":
+        raise ApiError("svg_external_reference")
+    _check_style(value)
+
+
+def _check_style(css: str) -> None:
+    """Refuse CSS that loads something from outside.
+
+    Args:
+        css: Style sheet or attribute value.
+
+    Returns:
+        Nothing.
+
+    Raises:
+        ApiError: svg_external_reference.
+    """
+    if FOREIGN_CSS.search(css):
+        # Hyperlinks and images must not leave the file.
+        raise ApiError("svg_external_reference")
+
+
+def check_svg(content: bytes, max_pixels: int = Settings.max_pixels) -> None:
+    """Refuse SVG files that could read files or expand without bound.
+
+    Args:
+        content: Whole file.
+        max_pixels: Largest sum of all embedded pictures.
+
+    Returns:
+        Nothing.
+
+    Raises:
+        ApiError: Too large, broken XML, a DTD subset, entities or references to
+            the outside.
+    """
+    if len(content) > MAX_SVG_BYTES:
+        raise ApiError("file_too_large")
+    # Everything below reads at most the SVG limit.
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ApiError("invalid_image") from None
     declaration = XML_DECLARATION.match(text)
     if declaration:
         encoding = ENCODING.search(declaration.group())
@@ -113,22 +195,9 @@ def check_svg(content: bytes) -> None:
         # Entities could expand without bound or pull in files.
         raise ApiError("svg_external_reference")
     try:
-        root = ElementTree.fromstring(text)  # noqa: S314 - no entities, see above
-    except (ElementTree.ParseError, ValueError):
-        raise ApiError("invalid_image") from None
-    for element in root.iter():
-        styles = [element.text or ""] if str(element.tag).endswith("style") else []
-        for name, value in element.attrib.items():
-            local_name = name.rsplit("}", 1)[-1]
-            if local_name in ("href", "src") and not _is_local_reference(value):
-                raise ApiError("svg_external_reference")
-            # xml:base would turn local references into foreign ones.
-            if local_name == "base":
-                raise ApiError("svg_external_reference")
-            styles.append(value)
-        if any(FOREIGN_CSS.search(style) for style in styles):
-            # Hyperlinks and images must not leave the file.
-            raise ApiError("svg_external_reference")
+        scan_svg(text, max_pixels, _check_attribute, _check_style)
+    except SvgRefused as refusal:
+        raise ApiError(CODE_BY_REFUSAL[refusal.reason]) from None
 
 
 def check_raster(path: Path, kind: str, max_pixels: int) -> None:
@@ -178,7 +247,7 @@ def store_upload(stream: BinaryIO, folder: Path, settings: Settings) -> Path:
         raise ApiError("file_too_large")
     kind = sniff_kind(content)
     if kind == "svg":
-        check_svg(content)
+        check_svg(content, settings.max_pixels)
     # A fixed name with the sniffed suffix.
     path = folder / f"image{SUFFIXES[kind]}"
     path.write_bytes(content)
