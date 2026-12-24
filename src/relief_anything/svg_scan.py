@@ -7,15 +7,13 @@ from __future__ import annotations
 
 import base64  # embedded pictures
 import binascii  # broken base64
-import io  # picture headers from memory
+import io  # collected style sheets
 import re  # which data URLs are pictures
-import struct  # size fields of a PNG
 from collections.abc import Callable  # visitor callbacks
 from urllib.parse import unquote_to_bytes  # percent encoding of data URLs
 from xml.parsers import expat  # streaming XML parser
 
-from PIL import Image  # picture headers
-
+from relief_anything.picture_header import picture_size  # sizes without decoding
 from relief_anything.svg_names import (  # namespaces without expansion
     ExpandedNamesError,
     NamespaceScope,
@@ -32,10 +30,7 @@ MAX_ELEMENT_ATTRIBUTES = 1_000
 # ">" and '"' grow when written; with 4 bytes per character that fills memory.
 MAX_WIDE_GROWING = 500_000
 SVG_ROOTS = ("svg", "svg:svg")  # accepted names of the root element
-PILLOW_FORMATS = ("JPEG", "WEBP", "GIF")  # PNG sizes are read directly
 PERCENT_BLOCK = 64 * 1024  # bytes of a data URL that are decoded at once
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"  # first bytes of every PNG
-PNG_HEADER = b"\x00\x00\x00\x0dIHDR"  # length and name of the chunk that follows
 LINK_ATTRIBUTES = ("href", "src")  # attributes that can carry a data URL
 # The one list of picture types that may be embedded; nested SVG could link out.
 PICTURE_TYPES = r"data:image/(?:png|jpe?g|gif|webp)"
@@ -139,32 +134,6 @@ def _percent_decoded(encoded: bytes) -> bytes | bytearray:
     return decoded
 
 
-def _picture_size(content: bytes | bytearray) -> tuple[int, int]:
-    """Read width and height from the header of a picture.
-
-    Args:
-        content: Picture file.
-
-    Returns:
-        (width, height).
-
-    Raises:
-        ValueError, OSError, SyntaxError: No header the renderer could use.
-    """
-    if not content.startswith(PNG_SIGNATURE):
-        # Opening reads the header only, never the pixels.
-        with Image.open(io.BytesIO(content), formats=PILLOW_FORMATS) as picture:
-            return picture.size
-    # Pillow would also unpack every text chunk: megabytes from a few bytes.
-    if content[8:16] != PNG_HEADER or len(content) < 24:
-        raise ValueError("PNG without header")
-    width, height = struct.unpack(">II", content[16:24])
-    # The renderer draws nothing of an empty picture.
-    if not width or not height:
-        raise ValueError("empty PNG")
-    return width, height
-
-
 def _embedded_pixels(reference: str) -> int:
     """Measure the picture inside a data URL from its header.
 
@@ -188,11 +157,9 @@ def _embedded_pixels(reference: str) -> int:
         # An empty URL holds no pixels.
         if not content:
             return 0
-        width, height = _picture_size(content)
-    except Image.DecompressionBombError:
-        # Pillow refuses extreme headers before the sizes are compared.
-        raise SvgRefusedError("too_many_pixels") from None
-    except (binascii.Error, OSError, ValueError, SyntaxError):
+        # From the header only; the renderer does the decoding later.
+        width, height = picture_size(content)
+    except (binascii.Error, ValueError):
         raise SvgRefusedError("broken") from None
     return width * height
 

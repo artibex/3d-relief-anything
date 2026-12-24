@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ElementTree  # reference for well-formed namespa
 import zlib  # hand-made PNG
 
 import pytest  # parameters
+from PIL import Image  # must stay unused by the check
 
 from relief_anything import svg_names, svg_scan  # bounds under test
 from relief_anything.contracts import ReliefError  # refusals of the engine
@@ -319,7 +320,7 @@ def test_png_sizes_are_read_without_unpacking_anything(monkeypatch):
         raise AssertionError("opened a PNG with Pillow")
 
     # Both sizes must come from the header bytes.
-    monkeypatch.setattr(svg_scan.Image, "open", never)
+    monkeypatch.setattr(Image, "open", never)
     assert code_of(picture(png(20, 20))) == "ok"
     assert code_of(picture(png(30_000, 30_000))) == "too_many_pixels"
 

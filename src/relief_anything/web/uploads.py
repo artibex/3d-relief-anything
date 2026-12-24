@@ -12,8 +12,7 @@ import threading  # one scan at a time
 from pathlib import Path  # target folder
 from typing import BinaryIO  # uploaded stream
 
-from PIL import Image  # raster header
-
+from relief_anything.picture_header import check_png_chunks, picture_size
 from relief_anything.runtime.settings import Settings  # size limits
 from relief_anything.svg_scan import (
     EMBEDDED_PICTURE,
@@ -213,11 +212,11 @@ def _scan_upload(content: bytes, max_pixels: int) -> None:
         raise ApiError(CODE_BY_REFUSAL[refusal.reason]) from None
 
 
-def check_raster(path: Path, kind: str, max_pixels: int) -> None:
+def check_raster(content: bytes, kind: str, max_pixels: int) -> None:
     """Read the header of a raster image and limit its pixel count.
 
     Args:
-        path: Stored file.
+        content: Whole file.
         kind: Sniffed type.
         max_pixels: Largest accepted width times height.
 
@@ -227,14 +226,15 @@ def check_raster(path: Path, kind: str, max_pixels: int) -> None:
     Raises:
         ApiError: Unreadable or too large.
     """
+    # No decoder library here: it would join all metadata without any limit.
     try:
-        with Image.open(path, formats=[kind.upper()]) as image:
-            width, height = image.size
-    except Image.DecompressionBombError:
-        # PIL refuses extreme headers on its own.
-        raise ApiError("too_many_pixels") from None
-    except (OSError, ValueError, SyntaxError):
+        # The pixels of a PNG start late, so its chunks are walked first.
+        if kind == "png":
+            check_png_chunks(content)
+        width, height = picture_size(content)
+    except ValueError:
         raise ApiError("invalid_image") from None
+    # The sizes are what the header claims, before anything is decoded.
     if width * height > max_pixels:
         raise ApiError("too_many_pixels")
 
@@ -259,12 +259,12 @@ def store_upload(stream: BinaryIO, folder: Path, settings: Settings) -> Path:
         # Reading one byte more than allowed reveals oversize.
         raise ApiError("file_too_large")
     kind = sniff_kind(content)
+    # Both checks refuse before anything reaches the disk.
     if kind == "svg":
         check_svg(content, settings.max_pixels)
+    else:
+        check_raster(content, kind, settings.max_pixels)
     # A fixed name with the sniffed suffix.
     path = folder / f"image{SUFFIXES[kind]}"
     path.write_bytes(content)
-    # The raster check needs a file, so it follows the write.
-    if kind != "svg":
-        check_raster(path, kind, settings.max_pixels)
     return path

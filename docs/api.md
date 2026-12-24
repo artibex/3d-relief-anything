@@ -124,6 +124,10 @@ have none.
 
 ## Request bodies
 
+The server reads the size of a picture from its header itself. A PNG or JPEG with
+more than 1,000 chunks or segments before its pixels is refused as
+`invalid_image`; photos have a few dozen.
+
 At most 8 uploads run at once, 4 per client address; one more gets 503 `busy`
 with `Retry-After`. A body that pauses for 30 s, or after 30 s averages less than
 16 KiB/s, is dropped with 408 `busy` and the connection is closed. The whole body
