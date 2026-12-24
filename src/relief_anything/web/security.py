@@ -21,6 +21,7 @@ HOST_HEADER = re.compile(r"(\[[^\[\]]*\]|[^:\[\]]*)(?::\d*)?")
 LOCAL_SUFFIXES = (".localhost", ".local")  # no public DNS answers for these
 HOSTS_SETTING = "RELIEF_ALLOWED_HOSTS"  # named in the refusal
 MAX_CLIENTS = 4096  # limiter memory stays bounded
+IPV6_CLIENT_BITS = 64  # smallest network a subscriber usually gets
 CONTENT_POLICY = "; ".join(
     (
         "default-src 'none'",
@@ -63,25 +64,51 @@ def _is_trusted(address: str, trusted: tuple) -> bool:
     return any(parsed in network for network in trusted)
 
 
-def client_address(peer: str, headers: Mapping[str, str], trusted: tuple) -> str:
+def budget_key(address: str) -> str:
+    """Name the budget of a client address.
+
+    Args:
+        address: IP text, or any other name of a peer.
+
+    Returns:
+        The IPv4 address, the /64 network of an IPv6 address, else the text.
+    """
+    # A zone id names an interface, not another client.
+    try:
+        parsed = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return address
+    # IPv4 addresses are scarce, so each one is a client of its own.
+    if isinstance(parsed, ipaddress.IPv4Address):
+        return address
+    # A dual stack socket hides IPv4 clients in one single /64.
+    if parsed.ipv4_mapped:
+        return str(parsed.ipv4_mapped)
+    # A host owns its whole /64 and can use any address in it.
+    return str(ipaddress.ip_network((parsed, IPV6_CLIENT_BITS), strict=False))
+
+
+def client_address(peer: str, headers: Headers, trusted: tuple) -> str:
     """Find the client behind trusted proxies.
 
     Args:
         peer: Address of the direct connection.
-        headers: Lower-case request headers.
+        headers: Request headers.
         trusted: Networks of trusted proxies.
 
     Returns:
-        The last forwarded address that is not a proxy, else the peer.
+        Budget key of the last forwarded address that is not a proxy, else of
+        the peer.
     """
     if not _is_trusted(peer, trusted):
-        return peer
-    forwarded = headers.get("x-forwarded-for", "")
+        return budget_key(peer)
+    # All lines count: a proxy may add its own instead of extending the first.
+    forwarded = ",".join(headers.getlist("x-forwarded-for"))
     # Read from the right: entries further left can be forged by the client.
     for address in reversed([part.strip() for part in forwarded.split(",")]):
         if address and not _is_trusted(address, trusted):
-            return address
-    return peer
+            return budget_key(address)
+    return budget_key(peer)
 
 
 def request_host(peer: str, headers: Mapping[str, str], trusted: tuple) -> str:
@@ -223,14 +250,14 @@ class RateLimiter:
         """
         now = time.monotonic() if now is None else now
         with self.lock:
-            tokens, stamp = self.buckets.get(client, (self.capacity, now))
+            tokens, stamp = self.buckets.pop(client, (self.capacity, now))
             tokens = min(self.capacity, tokens + (now - stamp) * self.rate)
+            # A full table forgets whoever was not seen for the longest time.
+            if len(self.buckets) >= MAX_CLIENTS:
+                del self.buckets[next(iter(self.buckets))]
             if tokens < 1:
                 # An empty bucket keeps refilling from now on.
                 self.buckets[client] = (tokens, now)
                 return math.ceil((1 - tokens) / self.rate)
-            # A full table is emptied; that only forgives, it never blocks.
-            if len(self.buckets) >= MAX_CLIENTS and client not in self.buckets:
-                self.buckets.clear()
             self.buckets[client] = (tokens - 1, now)
         return 0

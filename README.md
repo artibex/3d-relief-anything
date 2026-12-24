@@ -165,7 +165,7 @@ Environment variables; with compose put them into a `.env` file next to
 | `RELIEF_RETENTION_HOURS` | `24` | uploads and results are deleted after this |
 | `RELIEF_DATA_MAX_MB` | `2048` | size of the data folder; the oldest go first |
 | `RELIEF_CLEANUP_INTERVAL_S` | `300` | how often old data is removed |
-| `RELIEF_RATE_PER_MINUTE` | `90` | changing requests per client; live previews eight times, reading ten times as many |
+| `RELIEF_RATE_PER_MINUTE` | `90` | changing requests per client (IPv6: per /64 network); live previews eight times, reading ten times as many |
 | `RELIEF_TRUSTED_PROXIES` | empty | addresses or networks whose `X-Forwarded-*` headers count |
 | `RELIEF_ALLOWED_ORIGINS` | empty | extra origins that may send changing requests |
 | `RELIEF_ALLOWED_HOSTS` | empty | public host names of the server, comma separated (`relief.example.org`, `*.example.org`); IP addresses, `localhost`, `*.localhost`, `*.local`, names without a dot and the hosts of `RELIEF_ALLOWED_ORIGINS` always work, every other name gets `unknown_host` |
