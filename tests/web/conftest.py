@@ -5,18 +5,47 @@ import io  # images in memory
 import os  # process checks
 import sys  # make the fakes importable, also in spawned workers
 import time  # waiting for processes to end
+from contextlib import contextmanager  # running application
 from pathlib import Path  # fake and image paths
 
 import pytest  # fixtures
+from fastapi.testclient import TestClient  # in-process HTTP
 from PIL import Image, ImageDraw  # test images drawn by code
 
 sys.path.insert(0, str(Path(__file__).parent / "fakes"))
 
 from relief_anything.build import Backends  # noqa: E402 - after the path set-up
+from relief_anything.web.app import create_app  # noqa: E402
+from relief_anything.web.settings import Settings  # noqa: E402
 
 FAKES = Backends(
     engine="fake_engine", export="fake_export", photo_ai="fake_photo_ai"
 )
+
+
+@contextmanager
+def running_app(data_dir: Path, **limits):
+    """Serve the application with the fakes.
+
+    Args:
+        data_dir: Data folder.
+        limits: Settings fields.
+
+    Returns:
+        Context with a test client.
+    """
+    limits.setdefault("rate_per_minute", 10_000)
+    settings = Settings(data_dir=data_dir, **limits)
+    with TestClient(create_app(settings, FAKES)) as client:
+        # Entering the context runs the lifespan.
+        yield client
+
+
+@pytest.fixture
+def client(tmp_path):
+    """Client of an application with default limits."""
+    with running_app(tmp_path / "data") as test_client:
+        yield test_client
 
 
 def draw_logo(size: int = 400) -> Image.Image:
