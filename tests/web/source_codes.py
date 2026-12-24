@@ -109,12 +109,12 @@ def _returned_tuples(node: ast.AST) -> Iterator[ast.expr]:
 def _codes(files: list[Path], *finders) -> set[str]:
     """Run finders over every node of every file."""
     found = set()
-    for file in files:
-        for node in ast.walk(ast.parse(file.read_text())):
-            # Each finder knows one way of writing a code.
-            for finder in finders:
-                for expression in finder(node):
-                    found.update(_strings(expression))
+    trees = [ast.parse(file.read_text()) for file in files]
+    for node in (node for tree in trees for node in ast.walk(tree)):
+        # Each finder knows one way of writing a code.
+        for finder in finders:
+            for expression in finder(node):
+                found.update(_strings(expression))
     return found
 
 

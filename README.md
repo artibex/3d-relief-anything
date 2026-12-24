@@ -177,7 +177,13 @@ Environment variables; with compose put them into a `.env` file next to
 
 Compose only: `RELIEF_PUBLISH_PORT` (`8000`), `RELIEF_MEMORY_LIMIT` (`4g`; with
 photo AI `12g`, room for the model, one build and the previews at once),
-`RELIEF_UID` and `RELIEF_GID` (`10001`), `RELIEF_IMAGE`.
+`RELIEF_TMP_SIZE` (`256m`; at least eight times `RELIEF_MAX_UPLOAD_MB`, because
+eight uploads may arrive at once), `RELIEF_UID` and `RELIEF_GID` (`10001`),
+`RELIEF_IMAGE`.
+
+Compose publishes the app on this computer only. If you start the image yourself,
+write `docker run -p 127.0.0.1:8000:8000 …`: with a plain `-p 8000:8000` everybody
+in your network can use the app, because it has no login.
 
 The variants of one image are built in parallel processes that split the cores,
 as far as memory allows; if memory runs out, the build is repeated one core at a
@@ -186,9 +192,9 @@ time. The result is the same for every number of cores.
 ## Behind Authelia or another login
 
 The app has no login. See [docs/reverse-proxy.md](docs/reverse-proxy.md); ready
-files for Caddy with Authelia are in
-[docs/examples/authelia/](docs/examples/authelia/). If people reach the app under
-a name such as `relief.example.org`, you may have to add that name to
+files for Caddy or nginx with Authelia are in
+[docs/examples/](docs/examples/). If people reach the app under
+a name such as `relief.example.org`, you have to add that name to
 `RELIEF_ALLOWED_HOSTS`, see `unknown_host` under
 [Troubleshooting](#troubleshooting). To report a security problem, read
 [SECURITY.md](SECURITY.md).

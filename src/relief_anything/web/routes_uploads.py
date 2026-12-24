@@ -73,7 +73,7 @@ def checked_request(services: Services, body: ReliefRequestIn):
         The ReliefRequest.
 
     Raises:
-        ReliefError: Unknown printer or missing bed size.
+        ReliefError: Unknown printer or a bed outside the limits.
     """
     request = body.to_contract()
     export = load_backend(services.backends.export)
