@@ -14,9 +14,9 @@ from dataclasses import dataclass, field  # one run
 from pathlib import Path  # files
 
 # Model package, run in its own process, and the server settings.
-from relief_anything.build import Backends, load_backend
+from relief_anything.build import Backends
 from relief_anything.contracts import BackgroundMode, ReliefError
-from relief_anything.photo_ai.isolated import run_cut_out
+from relief_anything.photo_ai.isolated import run_cut_out, subject_available
 from relief_anything.runtime.settings import Settings
 
 # Refusals become HTTP answers in the routes.
@@ -110,11 +110,8 @@ class SubjectManager:
         Returns:
             True when a cut-out can be requested.
         """
-        if not self.settings.photo_ai_model:
-            return False
-        backend = load_backend(self.backends.photo_ai)
-        # The model package checks its file and its runtime.
-        return backend.available(self.settings.photo_ai_model)
+        # The command line asks the same function.
+        return subject_available(self.settings, self.backends)
 
     def start(self) -> None:
         """Start the one thread that runs the model.

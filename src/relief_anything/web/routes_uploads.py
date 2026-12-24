@@ -13,9 +13,12 @@ from fastapi import APIRouter, Query, Request, UploadFile  # routing
 from fastapi.concurrency import run_in_threadpool  # file work off the loop
 from fastapi.responses import Response  # PNG answer
 
-# The engine, then the parts of the web layer.
+# The build and the names it gives, then the parts of the web layer.
 from relief_anything.build import load_backend
 from relief_anything.contracts import AnalyzeOptions, ReliefError
+from relief_anything.runtime.names import slug_of
+
+# Refusals and the client key of the guard.
 from relief_anything.web.errors import ApiError
 from relief_anything.web.middleware import CLIENT_SCOPE_KEY
 
@@ -26,7 +29,7 @@ from relief_anything.web.storage import read_json, write_json
 from relief_anything.web.tasks import analyse_task, preview_task, surface_task
 
 # Validation of the uploaded file.
-from relief_anything.web.uploads import slug_of, store_upload
+from relief_anything.web.uploads import store_upload
 
 router = APIRouter(prefix="/api/uploads")
 RECORD_FILE = "upload.json"  # name of the upload for the downloads

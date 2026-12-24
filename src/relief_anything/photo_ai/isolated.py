@@ -52,6 +52,23 @@ def cut_out_task(
     )
 
 
+def subject_available(settings: Settings, backends: Backends) -> bool:
+    """Tell whether the cut-out is switched on and installed.
+
+    Args:
+        settings: Model file; an empty one switches the feature off.
+        backends: Module name of the photo model package.
+
+    Returns:
+        True when a cut-out can be run.
+    """
+    if not settings.photo_ai_model:
+        return False
+    backend = load_backend(backends.photo_ai)
+    # The model package checks its file and its runtime.
+    return backend.available(settings.photo_ai_model)
+
+
 def run_cut_out(
     source: Path,
     target: Path,

@@ -258,15 +258,12 @@ def cut_out_subject(image: Path, folder: Path, backends) -> Path:
         ReliefError: ai_unavailable, not_enough_memory or a failed run.
     """
     from relief_anything.contracts import ReliefError
-    from relief_anything.photo_ai.isolated import run_cut_out
+    from relief_anything.photo_ai.isolated import run_cut_out, subject_available
     from relief_anything.runtime.settings import Settings
-
-    # The web package knows how to ask the model package.
-    from relief_anything.web.subjects import SubjectManager
 
     # The same test of availability as the web interface.
     settings = Settings.from_env()
-    if not SubjectManager(settings, backends).available():
+    if not subject_available(settings, backends):
         raise ReliefError(
             "ai_unavailable", "set RELIEF_PHOTO_AI_MODEL and install the photo-ai extra"
         )
@@ -322,7 +319,7 @@ def build_files(arguments: argparse.Namespace, backends, image: Path) -> int:
     """
     from relief_anything.build import load_backend, run_build
     from relief_anything.contracts import VARIANTS, AnalyzeOptions, ReliefRequest
-    from relief_anything.web.uploads import slug_of
+    from relief_anything.runtime.names import slug_of
 
     # An empty palette means: run_build suggests one itself.
     palette = ()

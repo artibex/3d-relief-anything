@@ -7,7 +7,7 @@ outside themselves are refused.
 from __future__ import annotations
 
 import codecs  # decode only a bounded head
-import re  # SVG text checks and download names
+import re  # SVG text checks
 from pathlib import Path  # target folder
 from typing import BinaryIO  # uploaded stream
 
@@ -40,21 +40,6 @@ CODE_BY_REFUSAL = {
     "too_many_elements": "file_too_large",
     "too_many_pixels": "too_many_pixels",
 }
-
-
-def slug_of(filename: str | None) -> str:
-    """Reduce a user file name to a harmless download prefix.
-
-    Args:
-        filename: Name sent by the browser.
-
-    Returns:
-        ASCII letters, digits, "-" and "_" (at most 40), or "relief".
-    """
-    # Only the part after the last separator, without its suffix.
-    base = re.split(r"[\\/]", filename or "")[-1].rsplit(".", 1)[0]
-    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", base).strip("_-")
-    return cleaned[:40] or "relief"
 
 
 def sniff_kind(content: bytes) -> str:
