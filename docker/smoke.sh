@@ -9,7 +9,18 @@ readonly ENGINE=${2:-docker}
 readonly VARIANT=${3:-}                 # "photo-ai" for the image with the model
 readonly CONTAINER="relief-smoke-$$"    # unique per run
 readonly FOREIGN_USER=12345:23456       # no such account in the image
-readonly AI_MEMORY_LIMIT=12g            # as in docker-compose.photo-ai.yml
+
+# compose_default — a value of a compose file, its ${VARIABLE:-default} filled in.
+# Args:    $1 text before the value, as a sed pattern; $2 compose file
+# Returns: 0 with the value on stdout; 1 when the file has no such line
+# Globals: none
+compose_default() {
+  local value
+  value=$(sed -nE "s|^ *$1(\\\$\{[A-Z_]+:-)?([0-9]+[a-z]?)\}?\$|\2|p" "$2")
+  # An empty value would start the container without the limit.
+  [[ -n $value ]] || { echo "no value for '$1' in $2" >&2; return 1; }
+  echo "$value"
+}
 
 # remove_container — delete the test container and its anonymous volume.
 # Args:    none
@@ -22,14 +33,21 @@ remove_container() {
 # start_container — run the image with the hardening of the compose files.
 # Args:    none
 # Returns: 0 when started; 1 otherwise
-# Globals: reads IMAGE, ENGINE, VARIANT, CONTAINER, FOREIGN_USER, AI_MEMORY_LIMIT
+# Globals: reads IMAGE, ENGINE, VARIANT, CONTAINER, FOREIGN_USER
 start_container() {
-  local limits=(--pids-limit 512)
+  local process_limit memory_limit tmp_size
+  # The limits users get come from the compose files, their only source.
+  process_limit=$(compose_default 'pids_limit: ' docker-compose.yml)
+  tmp_size=$(compose_default '- /tmp:size=' docker-compose.yml)
+  local limits=(--pids-limit "$process_limit")
   # The model run has to fit the limit that users get.
-  [[ $VARIANT != photo-ai ]] || limits+=(--memory "$AI_MEMORY_LIMIT")
+  if [[ $VARIANT == photo-ai ]]; then
+    memory_limit=$(compose_default 'mem_limit: ' docker-compose.photo-ai.yml)
+    limits+=(--memory "$memory_limit")
+  fi
   # No network: the client runs inside and talks over the loopback device.
   "$ENGINE" run -d --name "$CONTAINER" --user "$FOREIGN_USER" --read-only \
-    --tmpfs /tmp --volume /data --cap-drop ALL \
+    --tmpfs "/tmp:size=$tmp_size" --volume /data --cap-drop ALL \
     --security-opt no-new-privileges --network none "${limits[@]}" \
     --volume "$PWD/docker:/smoke/docker:ro" \
     --volume "$PWD/examples:/smoke/examples:ro" "$IMAGE" > /dev/null

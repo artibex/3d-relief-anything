@@ -1,6 +1,7 @@
 # Publishes ghcr.io/artibex/3d-relief-anything from main and from tags v*, with
 # and without photo AI (tags with and without the suffix -photo-ai).
-# Every architecture is built, smoke tested and scanned before its push.
+# Every architecture is built, smoke tested and scanned before its push; each
+# pushed image gets signed build provenance and an SBOM attestation.
 name: Release image
 
 on:
@@ -11,12 +12,39 @@ on:
 permissions:
   contents: read
 
+# Two releases of one ref never write the same tags at once.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   IMAGE: ghcr.io/artibex/3d-relief-anything
 
 jobs:
+  # Forks publish nothing. Here only listed accounts publish, and only from main.
+  guard:
+    if: github.repository == 'artibex/3d-relief-anything'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check who publishes what
+        env:
+          # A repository variable may name more accounts, separated by blanks.
+          ALLOWED: ${{ vars.RELEASE_ACTORS || github.repository_owner }}
+          ACTOR: ${{ github.triggering_actor }}
+        run: |
+          [[ " $ALLOWED " == *" $ACTOR "* ]] \
+            || { echo "::error::$ACTOR may not publish images"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::this commit is not on main"; exit 1; }
+
   # Nothing is published when a check fails.
   checks:
+    needs: guard
     uses: ./.github/workflows/ci.yml
 
   # One native runner per architecture, so the smoke test really executes.
@@ -41,23 +69,33 @@ jobs:
             suffix: -photo-ai
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    # The owner can require an approval for this environment.
+    environment: release
     permissions:
       contents: read
       packages: write
+      # Keyless signature of the attestations.
+      id-token: write
+      attestations: write
     env:
       PHOTO_AI: ${{ matrix.photo_ai }}
       # Name of this build in the registry, completed with IMAGE in each step.
       BUILD_TAG: sha-${{ github.sha }}-${{ matrix.arch }}${{ matrix.suffix }}
     steps:
+      # No token stays in the work folder while the build runs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build
         run: >-
           make image ENGINE=docker SECURITY_REFRESH="${GITHUB_RUN_ID}"
           IMAGE="${IMAGE}:${BUILD_TAG}"
       - name: Smoke test
         run: make smoke ENGINE=docker IMAGE="${IMAGE}:${BUILD_TAG}"
-      - name: Vulnerability scan
-        run: make scan ENGINE=docker IMAGE="${IMAGE}:${BUILD_TAG}"
+      - name: Vulnerability scan and SBOM
+        run: >-
+          make scan ENGINE=docker IMAGE="${IMAGE}:${BUILD_TAG}"
+          SBOM="${RUNNER_TEMP}/sbom.spdx.json"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -65,7 +103,27 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       # Exactly the tested image is pushed.
       - name: Push
-        run: docker push "${IMAGE}:${BUILD_TAG}"
+        id: push
+        run: |
+          docker push "${IMAGE}:${BUILD_TAG}"
+          pushed=$(docker image inspect --format '{{index .RepoDigests 0}}' \
+            "${IMAGE}:${BUILD_TAG}")
+          echo "digest=${pushed#*@}" >> "$GITHUB_OUTPUT"
+      - name: Build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: SBOM attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/sbom.spdx.json
+          push-to-registry: true
+          create-storage-record: false
 
   # One multi-arch name over the two tested images, once per variant.
   manifest:
@@ -83,6 +141,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -105,6 +165,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
       - name: Create the manifest list
+        id: manifest
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
           SUFFIX: ${{ matrix.suffix }}
@@ -118,3 +179,14 @@ jobs:
           docker buildx imagetools create "${tag_options[@]}" \
             "${IMAGE}:sha-${GITHUB_SHA}-amd64${SUFFIX}" \
             "${IMAGE}:sha-${GITHUB_SHA}-arm64${SUFFIX}"
+          # Users pull this list, so it gets an attestation of its own.
+          digest=$(docker buildx imagetools inspect "${tag_options[1]}" \
+            --format '{{.Manifest.Digest}}')
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Build provenance of the list
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false

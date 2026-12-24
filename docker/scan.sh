@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Scan a local image with a pinned Trivy; a fixable vulnerability fails.
-# Usage: docker/scan.sh IMAGE [docker|podman]
+# Usage: docker/scan.sh IMAGE [docker|podman] [SBOM_FILE]
 set -euo pipefail
 
-readonly IMAGE=${1:?usage: docker/scan.sh IMAGE [docker|podman]}
+readonly IMAGE=${1:?usage: docker/scan.sh IMAGE [docker|podman] [SBOM_FILE]}
 readonly ENGINE=${2:-docker}
+readonly SBOM_FILE=${3:-}               # empty: no software list is written
 # Raise version and checksums together.
 readonly TRIVY_VERSION=0.77.0
 # SHA-256 of the release archives, from the checksums file of the release.
@@ -52,6 +53,9 @@ main() {
   "${scan[@]}"
   # Gate: all severities that can be fixed by an update.
   "${scan[@]}" --ignore-unfixed --exit-code 1 --quiet
+  # The release attests this list of everything the image contains.
+  [[ -z $SBOM_FILE ]] || "$work_dir/trivy" image --input "$work_dir/image.tar" \
+    --cache-dir "$work_dir/cache" --format spdx-json --output "$SBOM_FILE" --quiet
 }
 
 main
