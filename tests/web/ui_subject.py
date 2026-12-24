@@ -131,7 +131,11 @@ def cancel_first_run(run) -> list:
     page.wait_for_function(
         "() => document.getElementById('subject-progress').textContent.endsWith(' s')"
     )
-    assert "Motiv wird freigestellt" in page.inner_text("#announcer")
+    # The announcer is filled one frame later, which a busy machine delays.
+    page.wait_for_function(
+        "() => document.getElementById('announcer').textContent"
+        ".includes('Motiv wird freigestellt')"
+    )
     assert page.evaluate(LAYOUT) == before, ("running", before, page.evaluate(LAYOUT))
     # Screenshot with the progress text.
     run.check("subject-2-running")
