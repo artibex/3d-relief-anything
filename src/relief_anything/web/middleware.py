@@ -16,6 +16,7 @@ from relief_anything.web.errors import error_response
 from relief_anything.web.settings import Settings
 
 LOG = logging.getLogger("relief_anything")  # server log
+CLIENT_SCOPE_KEY = "relief.client"  # where the routes find the budget key
 LOGGED_HOST_LENGTH = 100  # enough to recognise a host name
 UPLOAD_RETRY_SECONDS = 5  # advice when every upload slot is taken
 MEGABYTE = 1024 * 1024  # bytes per megabyte
@@ -120,11 +121,13 @@ class GuardMiddleware:
             Nothing.
         """
         watched = bodies.bounded_receive(receive, self._body_limit(scope))
+        client = self._client(scope)
+        # The routes share the budget key, for example for preview places.
+        scope[CLIENT_SCOPE_KEY] = client
         # Only the upload route takes files, so only it needs a slot.
         if not (scope["method"] == "POST" and scope["path"] == UPLOAD_PATH):
             await self.app(scope, watched, send)
             return
-        client = self._client(scope)
         # Refused before a single byte of the body is read.
         if not self.slots.take(client):
             retry = {"retry-after": str(UPLOAD_RETRY_SECONDS)}

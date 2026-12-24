@@ -25,6 +25,11 @@ FOREIGN_CSS_URL = re.compile(r"url\(\s*['\"]?(?!#)[^)]*\)", re.I)
 LENGTH = re.compile(r"^\s*([0-9.eE+-]+)\s*+(?:(px|pt|pc|mm|cm|in)\s*+)?$")
 # Reasons of the scanner that mean "too large"; all others are unreadable files.
 SIZE_REFUSALS = ("too_many_elements", "too_many_pixels")
+# Filter values beyond these cost much time and change nothing one can see.
+MAX_OCTAVES = 8  # the eighth octave is already below one colour step
+# Bounds of a filter region relative to the object, far beyond any wide glow.
+REGION_BOUNDS = {"x": (-5.0, 5.0), "y": (-5.0, 5.0),
+                 "width": (0.0, 11.0), "height": (0.0, 11.0)}
 UNIT_PX = {None: 1.0, "px": 1.0, "pt": 4 / 3, "pc": 16.0, "mm": 96 / 25.4,
            "cm": 96 / 2.54, "in": 96.0}  # CSS pixels per unit
 
@@ -117,6 +122,44 @@ def _strip_external(root: ElementTree.Element) -> None:
             element.text = _drop_foreign_urls(sheet)
 
 
+def _number(text: str) -> float | None:
+    """Read a number or percentage. Args: text. Returns: fraction or None."""
+    share = text.strip()
+    scale = 0.01 if share.endswith("%") else 1.0
+    try:
+        return float(share.removesuffix("%")) * scale
+    except ValueError:  # the renderer ignores it, too
+        return None
+
+
+def _cheapen_filters(root: ElementTree.Element) -> None:
+    """Cut filter values that would keep the renderer busy for minutes.
+
+    Args:
+        root: Parsed SVG root, changed in place.
+
+    Returns:
+        None.
+    """
+    for element in root.iter():  # the whole tree
+        local = element.tag.rsplit("}", 1)[-1]  # without namespace
+        if local == "feTurbulence":
+            octaves = _number(element.get("numOctaves", ""))
+            if octaves is not None and octaves > MAX_OCTAVES:
+                element.set("numOctaves", str(MAX_OCTAVES))
+        # Other units are coordinates, which the renderer clips to the canvas.
+        if local != "filter" or element.get("filterUnits") == "userSpaceOnUse":
+            continue
+        # A referenced filter may hand down other units, so it is left alone.
+        if any(name.rsplit("}", 1)[-1] == "href" for name in element.attrib):
+            continue
+        # Shares of the object's box; values inside the bounds stay as written.
+        for name, (lowest, highest) in REGION_BOUNDS.items():
+            value = _number(element.get(name, ""))
+            if value is not None and not lowest <= value <= highest:
+                element.set(name, str(min(max(value, lowest), highest)))
+
+
 def _length_px(text: str | None) -> float | None:
     """Convert an SVG length to pixels.
 
@@ -191,6 +234,7 @@ def sanitise_svg(data: bytes) -> str:
     if root.tag.rsplit("}", 1)[-1] != "svg":  # some other XML
         raise ReliefError("image_unreadable", "no SVG root element")
     _strip_external(root)  # cut every outside link
+    _cheapen_filters(root)  # no endless renders
     _size_to_raster(root)  # fixed raster resolution
     ElementTree.register_namespace("", SVG_NAMESPACE)  # keep it readable
     ElementTree.register_namespace("xlink", XLINK_NAMESPACE)

@@ -17,6 +17,7 @@ import threading  # pool state and shutdown
 import time  # deadlines
 from collections.abc import Callable  # task functions
 from concurrent.futures import ThreadPoolExecutor  # one thread per worker
+from contextlib import asynccontextmanager  # turn of one client
 from dataclasses import dataclass  # ticket record
 
 from relief_anything.web import resources
@@ -199,12 +200,16 @@ class _Ticket:
     """One waiting or running call."""
 
     key: tuple | None  # calls with the same key replace each other
+    client: str  # whose places and workers it uses
     superseded: bool = False
     started: bool = False
 
 
 class PreviewPool:
-    """Analysis and previews: warm workers, few at a time, few waiting."""
+    """Analysis and previews: warm workers, few at a time, few waiting.
+
+    One client gets at most half of the places and leaves one worker to others.
+    """
 
     def __init__(self, settings: Settings) -> None:
         """Set up the waiting threads; workers start on first use.
@@ -217,6 +222,11 @@ class PreviewPool:
         """
         parallel = settings.parallel_previews
         self.capacity = parallel + settings.preview_queue
+        # Shares of one client, so a slow drawing cannot stall everybody.
+        self.client_places = max(1, self.capacity // 2)
+        self.client_workers = max(1, parallel - 1)
+        # Turn of each client with calls, and how many calls want it.
+        self.turns: dict[str, tuple[asyncio.Semaphore, int]] = {}
         self.executor = ThreadPoolExecutor(max_workers=parallel)
         self.stop = threading.Event()  # set at shutdown
         self.lock = threading.Lock()  # guards tickets and idle workers
@@ -230,13 +240,20 @@ class PreviewPool:
         cores = resources.worker_count(settings.workers)
         self.threads = max(1, cores // parallel)
 
-    async def run(self, target: Callable, args: tuple, key: tuple | None = None):
+    async def run(
+        self,
+        target: Callable,
+        args: tuple,
+        key: tuple | None = None,
+        client: str = "",
+    ):
         """Run a task in a warm worker without blocking the event loop.
 
         Args:
             target: Task function of web.tasks.
             args: Its arguments after the progress callback.
             key: Same key means: only the newest waiting call matters.
+            client: Budget key of the caller.
 
         Returns:
             Result of the task.
@@ -245,17 +262,56 @@ class PreviewPool:
             ApiError: busy.
             ReliefError: superseded, failure of the task or exceeded limit.
         """
-        ticket = self._admit(key)
-        future = self.executor.submit(self._serve, ticket, target, args)
-        # Released by the thread, even when the client gives up waiting.
-        future.add_done_callback(lambda _: self._release(ticket))
-        return await asyncio.wrap_future(future)
+        ticket = self._admit(key, client)
+        submitted = False
+        try:
+            # Waits here, not in a pool thread, when the client has its share.
+            async with self._turn(client):
+                # Nothing new starts while the server is going down.
+                if self.stop.is_set():
+                    raise ApiError("busy", retry_after=BUSY_RETRY_SECONDS)
+                future = self.executor.submit(self._serve, ticket, target, args)
+                submitted = True
+                # Released by the thread, even when the client gives up waiting.
+                future.add_done_callback(lambda _: self._release(ticket))
+                return await asyncio.wrap_future(future)
+        finally:
+            # A call given up before its turn never reached a thread.
+            if not submitted:
+                self._release(ticket)
 
-    def _admit(self, key: tuple | None) -> _Ticket:
+    @asynccontextmanager
+    async def _turn(self, client: str):
+        """Let only a few calls of one client run; used on the event loop.
+
+        Args:
+            client: Budget key of the caller.
+
+        Returns:
+            Context that holds one of the client's workers.
+        """
+        turn, users = self.turns.get(client) or (
+            asyncio.Semaphore(self.client_workers),
+            0,
+        )
+        self.turns[client] = (turn, users + 1)
+        try:
+            async with turn:
+                yield
+        finally:
+            turn, users = self.turns[client]
+            # Clients without calls are forgotten.
+            if users == 1:
+                del self.turns[client]
+            else:
+                self.turns[client] = (turn, users - 1)
+
+    def _admit(self, key: tuple | None, client: str) -> _Ticket:
         """Queue a call and drop older waiting ones of the same key.
 
         Args:
             key: Replacement key, or None.
+            client: Budget key of the caller.
 
         Returns:
             The new ticket.
@@ -264,15 +320,18 @@ class PreviewPool:
             ApiError: busy when too many calls are already waiting.
         """
         with self.lock:
+            # A newer call of the same key makes waiting ones pointless.
             for other in self.tickets:
                 if key is not None and other.key == key and not other.started:
                     # Its thread will answer "superseded" at once.
                     other.superseded = True
-            live = sum(1 for other in self.tickets if not other.superseded)
-            if live >= self.capacity:
+            live = [other for other in self.tickets if not other.superseded]
+            own = sum(1 for other in live if other.client == client)
+            # Full for everybody, or full for this client alone.
+            if len(live) >= self.capacity or own >= self.client_places:
                 raise ApiError("busy", retry_after=BUSY_RETRY_SECONDS)
             # Remembered until the call has ended.
-            ticket = _Ticket(key)
+            ticket = _Ticket(key, client)
             self.tickets.add(ticket)
         return ticket
 

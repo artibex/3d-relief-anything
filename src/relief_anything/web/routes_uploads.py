@@ -13,9 +13,11 @@ from fastapi import APIRouter, Query, Request, UploadFile  # routing
 from fastapi.concurrency import run_in_threadpool  # file work off the loop
 from fastapi.responses import Response  # PNG answer
 
+# The engine, then the parts of the web layer.
 from relief_anything.build import load_backend
 from relief_anything.contracts import AnalyzeOptions, ReliefError
 from relief_anything.web.errors import ApiError
+from relief_anything.web.middleware import CLIENT_SCOPE_KEY
 
 # Bodies and shared services.
 from relief_anything.web.schemas import AnalysisIn, PreviewIn, ReliefRequestIn
@@ -29,6 +31,12 @@ from relief_anything.web.uploads import slug_of, store_upload
 router = APIRouter(prefix="/api/uploads")
 RECORD_FILE = "upload.json"  # name of the upload for the downloads
 GZIP_LEVEL = 1  # fast; the level map still shrinks by far more than 90 %
+
+
+def client_of(request: Request) -> str:
+    """Read the budget key the middleware stored. Args: request. Returns: key."""
+    # Empty only without the middleware, which the application always installs.
+    return request.scope.get(CLIENT_SCOPE_KEY, "")
 
 
 def upload_image(services: Services, upload_id: str) -> tuple[Path, str]:
@@ -95,7 +103,11 @@ def engine_input(services: Services, image: Path, choices):
 
 
 async def _analyse(
-    services: Services, image: Path, options: AnalyzeOptions, key: tuple | None = None
+    services: Services,
+    image: Path,
+    options: AnalyzeOptions,
+    client: str,
+    key: tuple | None = None,
 ) -> dict:
     """Run the analysis in a worker process.
 
@@ -103,6 +115,7 @@ async def _analyse(
         services: Running services.
         image: Stored upload.
         options: Choices of the user.
+        client: Budget key of the caller.
         key: Newer requests with this key replace waiting ones.
 
     Returns:
@@ -110,7 +123,9 @@ async def _analyse(
     """
     image, options, extra = engine_input(services, image, options)
     arguments = (services.backends, image, options)
-    analysis = asdict(await services.quick.run(analyse_task, arguments, key))
+    # Counts against the caller's share of the preview workers.
+    result = await services.quick.run(analyse_task, arguments, key, client)
+    analysis = asdict(result)
     # Says why the original is shown although the subject was asked for.
     analysis["warnings"] = [*analysis["warnings"], *extra]
     return analysis
@@ -144,7 +159,9 @@ async def create_upload(
         image = await run_in_threadpool(
             store_upload, file.file, folder, services.settings
         )
-        analysis = await _analyse(services, image, options.to_contract())
+        analysis = await _analyse(
+            services, image, options.to_contract(), client_of(request)
+        )
         name = slug_of(file.filename)
         # Only the harmless slug of the file name is kept.
         write_json(folder / RECORD_FILE, {"name": name})
@@ -171,7 +188,10 @@ async def repeat_analysis(request: Request, upload_id: str, body: AnalysisIn) ->
     image, _ = upload_image(services, upload_id)
     key = (upload_id, "analysis")
     # Moving the colour slider replaces the waiting analysis.
-    return {"analysis": await _analyse(services, image, body.to_contract(), key)}
+    analysis = await _analyse(
+        services, image, body.to_contract(), client_of(request), key
+    )
+    return {"analysis": analysis}
 
 
 async def _draw(request: Request, upload_id: str, body: PreviewIn, task) -> bytes:
@@ -194,7 +214,8 @@ async def _draw(request: Request, upload_id: str, body: PreviewIn, task) -> byte
     # Everything the spawned worker needs travels with the call.
     arguments = (services.backends, image, relief, body.variant)
     # A newer request of the same upload replaces a waiting one.
-    return await services.quick.run(task, arguments, (upload_id, task.__name__))
+    key = (upload_id, task.__name__)
+    return await services.quick.run(task, arguments, key, client_of(request))
 
 
 @router.post("/{upload_id}/preview")
