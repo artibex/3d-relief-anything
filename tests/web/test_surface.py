@@ -132,10 +132,16 @@ def test_worker_is_reused_and_recycled(tmp_path, pid_dir, monkeypatch):
 
 @pytest.mark.parametrize(
     ("fault", "code"),
-    [("crash", "worker_crashed"), ("hang", "time_limit"), ("memory", "memory_limit")],
+    [
+        ("crash", "worker_crashed"),
+        ("hang", "time_limit"),
+        ("memory", "memory_limit"),
+        # The worker survives and answers, but its state can no longer be trusted.
+        ("bug", "internal_error"),
+    ],
 )
 def test_failed_worker_is_replaced(tmp_path, pid_dir, fault_file, fault, code):
-    """A crash or a limit costs one worker; the next call succeeds."""
+    """A crash, a limit or an unexpected error costs one worker; the next call works."""
     # On a busy machine starting a worker alone takes seconds, so only the endless
     # calculation gets a short limit; it still leaves time for the replacement.
     timeout = 15 if fault == "hang" else 60

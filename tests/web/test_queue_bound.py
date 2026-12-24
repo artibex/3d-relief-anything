@@ -56,6 +56,20 @@ def test_a_job_in_preparation_takes_its_place(manager, monkeypatch):
     assert len(queue.queue) == 1
 
 
+def test_a_cancelled_waiting_job_is_finished_at_once(manager, monkeypatch):
+    """No worker will ever end a job that only waited, so the cancel has to."""
+    queue, submit = manager
+    # A cancel that forgets this would wait; the test does not sit that out.
+    monkeypatch.setattr(jobs, "CANCEL_WAIT_SECONDS", 0)
+    job = submit()
+    assert queue.cancel(job.job_id).state == "cancelled"
+    # Cancel and delete wait for this event, and the cleanup asks it.
+    assert job.finished.is_set()
+    assert queue.active_folders() == set()
+    # The place of the cancelled job is free again.
+    assert submit().state == "queued"
+
+
 def test_a_failed_preparation_frees_its_place(manager, monkeypatch):
     """Neither the place nor a half filled folder is left behind."""
     queue, submit = manager
