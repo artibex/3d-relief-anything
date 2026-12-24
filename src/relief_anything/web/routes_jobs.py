@@ -11,6 +11,7 @@ from relief_anything.web.errors import ApiError
 from relief_anything.web.jobs import Job
 from relief_anything.web.routes_uploads import (
     checked_request,
+    client_of,
     engine_input,
     find_upload,
 )
@@ -64,8 +65,11 @@ def create_job(request: Request, body: JobIn) -> dict:
     image, relief, warnings = engine_input(services, image, relief)
     # Refuse early, before anything is copied.
     services.jobs.check_capacity()
-    services.ensure_space()
-    job = services.jobs.submit(image, name, relief, warnings)
+    client = client_of(request)
+    # Making room must not remove the upload that is about to be copied.
+    with services.storage.held(image.parent):
+        services.ensure_space(client)
+        job = services.jobs.submit(image, name, relief, warnings, client)
     return services.jobs.describe(job)
 
 

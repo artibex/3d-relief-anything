@@ -111,6 +111,17 @@ entry in `RELIEF_ALLOWED_ORIGINS`). From a trusted proxy both the `Host` and the
 outside `/api/` that accepts `text/html` gets a small page in German and English
 instead, with the same status.
 
+## Storage
+
+Uploads and jobs share `RELIEF_DATA_MAX_MB`. One client (IPv4 address or IPv6
+/64) may keep half of it: beyond that its own oldest folders are removed, however
+young; its newest folder stays. When the whole folder is full, the oldest folders
+of anybody go once they are 15 minutes old, else the answer is 507
+`storage_full`. Age counts from creation; `RELIEF_RETENTION_HOURS` still counts
+from the last use. Queued and running jobs are never removed. A removed upload or
+job answers 404. Owners are not written to disk, so folders from before a restart
+have none.
+
 ## Request bodies
 
 At most 8 uploads run at once, 4 per client address; one more gets 503 `busy`

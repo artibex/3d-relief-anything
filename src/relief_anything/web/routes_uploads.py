@@ -155,19 +155,20 @@ async def create_upload(
     if options.background == "subject":
         available = services.subjects.available()
         raise ReliefError("subject_not_ready" if available else "ai_unavailable")
-    await run_in_threadpool(services.ensure_space)
+    client = client_of(request)
+    await run_in_threadpool(services.ensure_space, client)
     # Every upload gets a folder under a random id.
-    upload_id, folder = services.storage.create("uploads")
+    upload_id, folder = services.storage.create("uploads", client)
     try:
-        image = await run_in_threadpool(
-            store_upload, file.file, folder, services.settings
-        )
-        analysis = await _analyse(
-            services, image, options.to_contract(), client_of(request)
-        )
-        name = slug_of(file.filename)
-        # Only the harmless slug of the file name is kept.
-        write_json(folder / RECORD_FILE, {"name": name})
+        # Other requests of the client must not remove an unfinished upload.
+        with services.storage.held(folder):
+            image = await run_in_threadpool(
+                store_upload, file.file, folder, services.settings
+            )
+            analysis = await _analyse(services, image, options.to_contract(), client)
+            name = slug_of(file.filename)
+            # Only the harmless slug of the file name is kept.
+            write_json(folder / RECORD_FILE, {"name": name})
     except BaseException:
         # A refused image must not stay on the disk.
         services.storage.remove(folder)

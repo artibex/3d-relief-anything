@@ -205,7 +205,7 @@ Environment variables; with compose put them into a `.env` file next to
 | `RELIEF_PREVIEW_TIMEOUT_S` | `60` | longest preview |
 | `RELIEF_PREVIEW_MEMORY_MB` | `1536` | memory of one preview |
 | `RELIEF_RETENTION_HOURS` | `24` | uploads and results are deleted after this |
-| `RELIEF_DATA_MAX_MB` | `2048` | size of the data folder; the oldest go first, but not within 15 minutes (then uploads get 507) |
+| `RELIEF_DATA_MAX_MB` | `2048` | size of the data folder, see below the table |
 | `RELIEF_CLEANUP_INTERVAL_S` | `300` | how often old data is removed |
 | `RELIEF_RATE_PER_MINUTE` | `90` | changing requests per client (IPv6: per /64 network); live previews eight times, reading ten times as many |
 | `RELIEF_TRUSTED_PROXIES` | empty | addresses or networks whose `X-Forwarded-*` headers count |
@@ -214,6 +214,15 @@ Environment variables; with compose put them into a `.env` file next to
 | `RELIEF_PHOTO_AI_MODEL` | empty (photo AI image: `/opt/relief/models/birefnet-lite.onnx`) | model file of the photo AI; empty = off |
 | `RELIEF_PHOTO_AI_MEMORY_MB` | `7500` | free memory a cut-out needs; refused below that |
 | `RELIEF_PHOTO_AI_TIMEOUT_S` | `300` | longest cut-out |
+
+**When the data folder fills up.** One client address may keep half of
+`RELIEF_DATA_MAX_MB`; beyond that its own oldest uploads and results are deleted,
+and its newest one stays. When the whole folder is full, the oldest go first once
+they are 15 minutes old (before that uploads get 507). Age counts from creation,
+not from the last use; running builds are never deleted. Behind a container
+network all users may share one address and therefore one half: set
+`RELIEF_TRUSTED_PROXIES` to tell them apart. Who owns what is kept in memory only,
+so after a restart only the 15-minute rule applies to older data.
 
 Compose only: `RELIEF_PUBLISH_PORT` (`8000`), `RELIEF_MEMORY_LIMIT` (`4g`; with
 photo AI `12g`, room for the model, one build and the previews at once),

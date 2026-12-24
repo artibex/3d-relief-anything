@@ -10,14 +10,19 @@ import os  # atomic replace and timestamps
 import re  # id format
 import secrets  # unguessable ids
 import shutil  # remove folders
+import threading  # guards the holds
 import time  # ages
-from contextlib import suppress  # folders of another owner
+from collections import Counter, defaultdict  # holds and folders by client
+from collections.abc import Iterator  # walk results
+from contextlib import contextmanager, suppress  # holds, folders of another owner
+from dataclasses import dataclass  # folder record
 from pathlib import Path  # folders
 
 from relief_anything.web.errors import ApiError  # unknown ids
 from relief_anything.web.log import LOG  # failed writes
 
 AREAS = ("uploads", "jobs")  # sub folders of the data folder
+CLIENT_SHARE = 2  # one client may keep this part of the size limit: one half
 FOLDER_MODE = 0o700  # only the account of the server gets in
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{22}")  # token_urlsafe(16)
 
@@ -77,6 +82,24 @@ def read_json(path: Path) -> dict | None:
         return None
 
 
+def file_states(folder: Path) -> Iterator[os.stat_result]:
+    """Read the state of every file below a folder.
+
+    Args:
+        folder: Folder that may change while it is read.
+
+    Returns:
+        One stat result per file that could be read.
+    """
+    for root, _, names in os.walk(folder):
+        for name in names:
+            # A build may rename or delete files during the walk.
+            try:
+                yield os.lstat(os.path.join(root, name))
+            except OSError:
+                continue
+
+
 def folder_size(folder: Path) -> int:
     """Add up the files below a folder.
 
@@ -86,15 +109,93 @@ def folder_size(folder: Path) -> int:
     Returns:
         Bytes.
     """
-    total = 0
-    for root, _, names in os.walk(folder):
-        for name in names:
-            # A build may rename or delete files during the walk.
-            try:
-                total += os.lstat(os.path.join(root, name)).st_size
-            except OSError:
-                continue
-    return total
+    return sum(state.st_size for state in file_states(folder))
+
+
+@dataclass(frozen=True)
+class Stored:
+    """One upload or job folder as the cleanup sees it."""
+
+    folder: Path
+    used: float  # last time somebody worked with it
+    created: float  # oldest time stamp inside, which use does not renew
+    size: int
+
+
+def measure(folder: Path) -> Stored | None:
+    """Read age and size of a folder.
+
+    Args:
+        folder: Upload or job folder.
+
+    Returns:
+        The record, or None when the folder is gone.
+    """
+    try:
+        used = folder.stat().st_mtime
+    except OSError:
+        return None
+    states = list(file_states(folder))
+    # The image is written once, so it keeps the time the folder was made.
+    created = min([used, *(state.st_mtime for state in states)])
+    return Stored(folder, used, created, sum(state.st_size for state in states))
+
+
+def beyond_share(
+    stored: list[Stored], owners: dict[Path, str], share: int, busy: set[Path]
+) -> list[Stored]:
+    """Choose what clients hold beyond their part of the data folder.
+
+    Args:
+        stored: Folders, oldest first.
+        owners: Client that made a folder; folders without one are skipped.
+        share: Bytes one client may keep.
+        busy: Folders in use.
+
+    Returns:
+        Oldest folders of every client above the share; the newest one stays.
+    """
+    held: defaultdict[str, list[Stored]] = defaultdict(list)
+    for item in stored:
+        # Folders of an earlier run belong to nobody.
+        if item.folder in owners:
+            held[owners[item.folder]].append(item)
+    chosen = []
+    for items in held.values():
+        excess = sum(item.size for item in items) - share
+        # The newest folder is what the client has just made and wants to fetch.
+        for item in items[:-1]:
+            if excess <= 0:
+                break
+            if item.folder not in busy:
+                chosen.append(item)
+                excess -= item.size
+    return chosen
+
+
+def beyond_limit(
+    stored: list[Stored], excess: int, busy: set[Path], latest: float
+) -> list[Stored]:
+    """Choose what has to go while everything together is too large.
+
+    Args:
+        stored: Folders, oldest first.
+        excess: Bytes above the size limit.
+        busy: Folders in use.
+        latest: Folders made after this time are too young to be removed.
+
+    Returns:
+        Oldest folders that free the excess, as far as age and use allow.
+    """
+    chosen = []
+    for item in stored:
+        # Somebody may still want to fetch a young result.
+        if excess <= 0 or item.created > latest:
+            break
+        if item.folder not in busy:
+            chosen.append(item)
+            excess -= item.size
+    return chosen
 
 
 class Storage:
@@ -110,6 +211,10 @@ class Storage:
             Nothing.
         """
         self.root = root.resolve()
+        # Who made a folder, only in memory: no address is written to disk.
+        self.owners: dict[Path, str] = {}
+        self.holds: Counter[Path] = Counter()  # requests working in a folder
+        self.lock = threading.Lock()  # guards the holds
         for area in AREAS:
             folder = self.root / area
             folder.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
@@ -120,11 +225,12 @@ class Storage:
             if not os.access(folder, os.W_OK):
                 raise PermissionError(f"data folder is not writable: {folder}")
 
-    def create(self, area: str) -> tuple[str, Path]:
+    def create(self, area: str, owner: str = "") -> tuple[str, Path]:
         """Make a new folder with a random id.
 
         Args:
             area: "uploads" or "jobs".
+            owner: Budget key of the client, empty for none.
 
         Returns:
             (id, folder).
@@ -133,6 +239,8 @@ class Storage:
         folder = self.root / area / item_id
         # Other accounts of the machine see neither ids nor files.
         folder.mkdir(mode=FOLDER_MODE)
+        if owner:
+            self.owners[folder] = owner
         # The id is all a client ever learns.
         return item_id, folder
 
@@ -167,9 +275,38 @@ class Storage:
             Nothing; a missing folder is fine.
         """
         shutil.rmtree(folder, ignore_errors=True)
+        self.owners.pop(folder, None)
+
+    def hold(self, folder: Path) -> None:
+        """Keep the cleanup away from a folder. Args: folder. Returns: nothing."""
+        with self.lock:
+            self.holds[folder] += 1
+
+    def release(self, folder: Path) -> None:
+        """End one hold of a folder. Args: folder. Returns: nothing."""
+        with self.lock:
+            self.holds[folder] -= 1
+            # Folders without a hold are forgotten.
+            self.holds += Counter()
+
+    @contextmanager
+    def held(self, folder: Path) -> Iterator[None]:
+        """Hold a folder while a request works in it.
+
+        Args:
+            folder: Upload or job folder.
+
+        Returns:
+            Context of the hold.
+        """
+        self.hold(folder)
+        try:
+            yield
+        finally:
+            self.release(folder)
 
     def touch(self, folder: Path) -> None:
-        """Mark a folder as used so it is not evicted first.
+        """Mark a folder as used so it does not expire.
 
         Args:
             folder: Upload or job folder.
@@ -187,6 +324,34 @@ class Storage:
         """
         return folder_size(self.root)
 
+    def owned_bytes(self, owner: str) -> int:
+        """Measure what one client has stored since the start of the server.
+
+        Args:
+            owner: Budget key of the client.
+
+        Returns:
+            Bytes.
+        """
+        # A copy, because other threads add and remove folders.
+        owned = [folder for folder, name in list(self.owners.items()) if name == owner]
+        return sum(folder_size(folder) for folder in owned)
+
+    def stored_folders(self) -> list[Stored]:
+        """Measure every upload and job.
+
+        Returns:
+            Records, the oldest first.
+        """
+        # Uploads and jobs share one size budget.
+        records = [
+            measure(folder)
+            for area in AREAS
+            for folder in (self.root / area).iterdir()
+        ]
+        # A folder removed meanwhile is skipped.
+        return sorted(filter(None, records), key=lambda item: item.created)
+
     def cleanup(
         self,
         max_age_s: float,
@@ -195,40 +360,38 @@ class Storage:
         now: float | None = None,
         min_age_s: float = 0,
     ) -> int:
-        """Delete expired folders, then the oldest ones while too much is stored.
+        """Delete expired folders, large shares, then the oldest while too full.
 
         Args:
             max_age_s: Folders unused for longer are removed.
             max_bytes: Size limit of the data folder.
             protected: Folders of queued or running jobs.
             now: Current time, default the clock.
-            min_age_s: Younger folders are not removed to save space.
+            min_age_s: Younger folders are not removed for the size limit alone.
 
         Returns:
             Number of removed folders.
         """
         now = time.time() if now is None else now
-        entries = []
-        for area in AREAS:
-            # Uploads and jobs share one size budget.
-            for folder in (self.root / area).iterdir():
-                if folder in protected:
-                    continue
-                try:
-                    # A folder removed meanwhile is skipped.
-                    entries.append((folder.stat().st_mtime, folder))
-                except OSError:
-                    continue
+        stored = self.stored_folders()
+        # Read after the listing, so a new folder in it is held already.
+        with self.lock:
+            busy = protected | set(self.holds)
         total = self.total_bytes()
-        removed = 0
-        # Oldest first, so the size limit evicts what was used longest ago.
-        for modified, folder in sorted(entries):
-            age = now - modified
-            # Somebody may still want to fetch a young result.
-            if age <= max_age_s and (total <= max_bytes or age < min_age_s):
-                break
-            total -= folder_size(folder)
-            # Its bytes no longer count.
-            self.remove(folder)
-            removed += 1
-        return removed
+        # Expiry counts from the last use.
+        gone = [
+            item
+            for item in stored
+            if now - item.used > max_age_s and item.folder not in busy
+        ]
+        stored = [item for item in stored if item not in gone]
+        # No client keeps more than its share, however young the folders are.
+        share = max_bytes // CLIENT_SHARE
+        gone += beyond_share(stored, self.owners, share, busy)
+        stored = [item for item in stored if item not in gone]
+        excess = total - sum(item.size for item in gone) - max_bytes
+        # What is still too much goes oldest first, counted from creation.
+        gone += beyond_limit(stored, excess, busy, now - min_age_s)
+        for item in gone:
+            self.remove(item.folder)
+        return len(gone)
