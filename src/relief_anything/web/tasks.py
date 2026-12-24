@@ -8,6 +8,7 @@ from __future__ import annotations
 import zipfile  # "everything" download
 from pathlib import Path  # files
 
+# The build, the types it passes around and the two helpers of the server.
 from relief_anything.build import Backends, load_backend, run_build
 from relief_anything.contracts import (
     Analysis,
@@ -18,9 +19,7 @@ from relief_anything.contracts import (
     ReliefRequest,
     VariantId,
 )
-
-# Limits for the build.
-from relief_anything.web.settings import Settings
+from relief_anything.runtime.settings import Settings
 from relief_anything.web.surface import encode_surface
 
 STEM = "relief"  # start of every stored file name; never user text

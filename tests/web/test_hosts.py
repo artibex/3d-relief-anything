@@ -6,10 +6,11 @@ from pathlib import Path  # data folder
 import pytest  # parameters
 from fastapi.testclient import TestClient  # in-process HTTP
 
+from relief_anything.runtime.settings import Settings
+
 # The guard and the application that carries it.
 from relief_anything.web import security
 from relief_anything.web.app import create_app
-from relief_anything.web.settings import Settings
 
 from .conftest import FAKES
 

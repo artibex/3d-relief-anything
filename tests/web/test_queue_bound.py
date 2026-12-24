@@ -5,10 +5,11 @@ from pathlib import Path  # data folder
 
 import pytest  # fixtures
 
+from relief_anything.runtime.settings import Settings
+
 # The queue under test and what it needs.
 from relief_anything.web import jobs
 from relief_anything.web.errors import ApiError
-from relief_anything.web.settings import Settings
 from relief_anything.web.storage import Storage
 
 # Fake engine and export.

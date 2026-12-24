@@ -11,9 +11,9 @@ from urllib.parse import urlsplit  # hosts of allowed origins
 from starlette.datastructures import Headers, MutableHeaders  # header access
 from starlette.responses import RedirectResponse  # trailing slash
 
+from relief_anything.runtime.settings import Settings
 from relief_anything.web import bodies, security
 from relief_anything.web.errors import error_response
-from relief_anything.web.settings import Settings
 
 LOG = logging.getLogger("relief_anything")  # server log
 CLIENT_SCOPE_KEY = "relief.client"  # where the routes find the budget key

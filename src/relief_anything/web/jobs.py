@@ -14,10 +14,10 @@ from pathlib import Path  # files
 
 from relief_anything.build import Backends
 from relief_anything.contracts import ReliefError, ReliefRequest
-from relief_anything.web import resources  # core count
+from relief_anything.runtime import resources  # core count
+from relief_anything.runtime.processes import Limits, run_isolated
+from relief_anything.runtime.settings import Settings
 from relief_anything.web.errors import ApiError
-from relief_anything.web.processes import Limits, run_isolated
-from relief_anything.web.settings import Settings
 from relief_anything.web.storage import Storage, read_json, save_state
 
 # The function a job process runs.

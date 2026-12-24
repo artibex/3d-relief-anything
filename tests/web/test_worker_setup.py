@@ -5,7 +5,7 @@ import threading  # stop event of the warm worker
 from pathlib import Path  # kernel file
 
 # The two ways a worker is started.
-from relief_anything.web.processes import Limits, run_isolated
+from relief_anything.runtime.processes import Limits, run_isolated
 from relief_anything.web.warm import WarmWorker
 
 HIGHEST = 1000  # oom_score_adj of a process the kernel takes first

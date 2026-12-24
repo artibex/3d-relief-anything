@@ -191,8 +191,8 @@ def serve(arguments: argparse.Namespace, backends) -> int:
     """
     import uvicorn  # web server
 
+    from relief_anything.runtime.settings import Settings
     from relief_anything.web.app import create_app
-    from relief_anything.web.settings import Settings
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     # Command line options win over RELIEF_* variables.
@@ -259,7 +259,7 @@ def cut_out_subject(image: Path, folder: Path, backends) -> Path:
     """
     from relief_anything.contracts import ReliefError
     from relief_anything.photo_ai.isolated import run_cut_out
-    from relief_anything.web.settings import Settings
+    from relief_anything.runtime.settings import Settings
 
     # The web package knows how to ask the model package.
     from relief_anything.web.subjects import SubjectManager

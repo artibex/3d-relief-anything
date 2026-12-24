@@ -14,7 +14,7 @@ from relief_anything.contracts import AnalyzeOptions, ReliefError
 from relief_anything.photo_ai import cutout, matte, network
 
 # Patched where the guard looks it up.
-from relief_anything.web import resources
+from relief_anything.runtime import resources
 
 SIZE = (600, 400)  # width and height of the test photo
 RED, GREEN = (210, 30, 30), (30, 140, 60)  # subject and background

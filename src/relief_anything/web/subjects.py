@@ -13,13 +13,14 @@ from collections import deque  # waiting uploads
 from dataclasses import dataclass, field  # one run
 from pathlib import Path  # files
 
+# Model package, run in its own process, and the server settings.
 from relief_anything.build import Backends, load_backend
 from relief_anything.contracts import BackgroundMode, ReliefError
 from relief_anything.photo_ai.isolated import run_cut_out
+from relief_anything.runtime.settings import Settings
 
 # Refusals become HTTP answers in the routes.
 from relief_anything.web.errors import ApiError
-from relief_anything.web.settings import Settings
 from relief_anything.web.storage import read_json, save_state
 
 LOG = logging.getLogger("relief_anything")  # server log

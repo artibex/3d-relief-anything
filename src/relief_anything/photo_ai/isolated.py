@@ -11,9 +11,9 @@ from pathlib import Path  # files
 
 from relief_anything.build import Backends, load_backend
 from relief_anything.contracts import ProgressCallback, ReliefError
-from relief_anything.web import resources  # usable cores
-from relief_anything.web.processes import Limits, run_isolated
-from relief_anything.web.settings import Settings
+from relief_anything.runtime import resources  # usable cores
+from relief_anything.runtime.processes import Limits, run_isolated
+from relief_anything.runtime.settings import Settings
 
 OUTPUT_FILE_MB = 64  # largest cut-out PNG: 3000 x 3000 RGBA is 36 MB raw
 # The allocators of the runtime reserve more address space than they use.

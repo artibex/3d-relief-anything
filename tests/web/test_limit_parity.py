@@ -21,11 +21,11 @@ from relief_anything.contracts import (
 # The layers under test.
 from relief_anything.engine.levels import check_request
 from relief_anything.export.catalogue import get_printer
+from relief_anything.runtime.settings import Settings
 
 # The service: its page, its schema and its settings.
 from relief_anything.web.app import STATIC_DIR, create_app
 from relief_anything.web.schemas import ReliefRequestIn
-from relief_anything.web.settings import Settings
 
 # Two colours, the least a request holds.
 PALETTE = (

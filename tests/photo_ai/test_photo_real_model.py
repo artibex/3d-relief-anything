@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw  # test photo
 
 from relief_anything.build import Backends
 from relief_anything.photo_ai.isolated import run_cut_out
-from relief_anything.web.settings import Settings
+from relief_anything.runtime.settings import Settings
 
 # Read at import time, before fixtures clear the RELIEF_* variables.
 MODEL = os.environ.get("RELIEF_PHOTO_AI_MODEL", "")

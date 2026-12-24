@@ -10,7 +10,7 @@ import importlib.util  # is onnxruntime installed?
 from pathlib import Path  # model and image files
 
 from relief_anything.contracts import ProgressCallback  # progress reports
-from relief_anything.web.settings import Settings  # RELIEF_PHOTO_AI_* variables
+from relief_anything.runtime.settings import Settings  # RELIEF_PHOTO_AI_* variables
 
 __all__ = ["available", "cut_out"]
 

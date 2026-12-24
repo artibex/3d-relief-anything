@@ -8,9 +8,9 @@ from pathlib import Path  # static folder
 
 import pytest  # parametrised languages
 
+from relief_anything.runtime.settings import Settings
 from relief_anything.web.app import STATIC_DIR
 from relief_anything.web.errors import STATUS_BY_CODE
-from relief_anything.web.settings import Settings
 
 # The codes are read from the Python sources.
 from .source_codes import PACKAGE, error_codes, python_files, warning_codes

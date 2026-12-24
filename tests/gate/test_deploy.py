@@ -7,7 +7,7 @@ from pathlib import Path  # repository files
 
 import pytest
 
-from relief_anything.web.settings import Settings
+from relief_anything.runtime.settings import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
 PARALLEL_UPLOADS = 8  # the server accepts this many unfinished uploads at once

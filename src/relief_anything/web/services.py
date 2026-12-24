@@ -9,11 +9,13 @@ from dataclasses import dataclass  # service record
 from fastapi import Request  # access from routes
 
 from relief_anything.build import Backends
+
+# Settings, refusals and the build queue.
+from relief_anything.runtime.settings import Settings
 from relief_anything.web.errors import ApiError
 from relief_anything.web.jobs import JobManager
 
-# Data folder of uploads and jobs.
-from relief_anything.web.settings import Settings
+# Data folder, cut-outs and preview workers.
 from relief_anything.web.storage import Storage
 from relief_anything.web.subjects import SubjectManager
 from relief_anything.web.warm import PreviewPool

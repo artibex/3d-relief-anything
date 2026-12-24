@@ -6,7 +6,7 @@ from pathlib import Path  # state files
 
 import pytest  # fixtures and parameters
 
-from relief_anything.web import resources
+from relief_anything.runtime import resources
 
 from .conftest import wait_until
 

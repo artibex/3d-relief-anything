@@ -17,7 +17,7 @@ from relief_anything.engine.background import has_transparency
 from relief_anything.engine.study import decoded_image  # as the engine reads it
 from relief_anything.photo_ai.matte import MATERIAL, clean_colours, drop_stray_parts
 from relief_anything.photo_ai.network import open_session, predict_mask
-from relief_anything.web import resources  # free memory, cgroup limit respected
+from relief_anything.runtime import resources  # free memory, cgroup limit respected
 
 MIN_SUBJECT_SHARE = 0.03  # a smaller cut-out is no subject, for example a landscape
 PNG_LEVEL = 3  # quick; the file stays in the data folder for a day only

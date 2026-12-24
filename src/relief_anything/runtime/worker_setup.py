@@ -1,7 +1,7 @@
 """What a worker process does to itself before it starts its task.
 
 Usage: ``watch_parent(parent_pid, True); apply_limits(limits, threads)``. Both the
-one-off workers of ``processes`` and the warm workers of ``warm`` start this way.
+one-off workers of ``processes`` and the warm workers of ``web.warm`` start this way.
 
 This module must not import numpy at the top: a worker sets its thread limits
 before the first import of a numeric library.

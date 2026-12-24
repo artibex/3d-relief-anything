@@ -9,9 +9,10 @@ from pathlib import Path  # repository and output
 
 import pytest
 
+from relief_anything.runtime.settings import Settings
+
 # The application, to compare the pages with what it really offers.
 from relief_anything.web.app import create_app
-from relief_anything.web.settings import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "techdoc"))

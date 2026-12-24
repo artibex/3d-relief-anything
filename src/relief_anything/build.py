@@ -21,9 +21,9 @@ from relief_anything.contracts import (
     ReliefRequest,
     VariantId,
 )
-from relief_anything.web import resources  # usable cores and memory
-from relief_anything.web.processes import Limits, Task, supervise  # parallel runs
-from relief_anything.web.settings import Settings  # RELIEF_* variables
+from relief_anything.runtime import resources  # usable cores and memory
+from relief_anything.runtime.processes import Limits, Task, supervise  # parallel runs
+from relief_anything.runtime.settings import Settings  # RELIEF_* variables
 
 ANALYSIS_SHARE = 0.02  # part of the progress bar before the first variant
 MODEL_SHARE = 0.9  # part of one variant spent in build_variant

@@ -13,6 +13,7 @@ from typing import BinaryIO  # uploaded stream
 
 from PIL import Image  # raster header
 
+from relief_anything.runtime.settings import Settings  # size limits
 from relief_anything.svg_scan import (
     MAX_SVG_BYTES,
     SVG_ROOTS,
@@ -21,7 +22,6 @@ from relief_anything.svg_scan import (
     scan_svg,
 )
 from relief_anything.web.errors import ApiError  # refusals
-from relief_anything.web.settings import Settings  # size limits
 
 MEGABYTE = 1024 * 1024  # bytes per megabyte
 # File suffix of every accepted kind; the engine reads by this suffix.

@@ -7,10 +7,11 @@ from pathlib import Path  # data folder
 
 import pytest  # fixtures and parameters
 
+from relief_anything.runtime.settings import Settings
+
 # The module under test and the application around it.
 from relief_anything.web import bodies
 from relief_anything.web.app import create_app
-from relief_anything.web.settings import Settings
 
 from .conftest import FAKES
 

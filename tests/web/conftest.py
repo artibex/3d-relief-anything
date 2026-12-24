@@ -15,8 +15,8 @@ from PIL import Image, ImageDraw  # test images drawn by code
 sys.path.insert(0, str(Path(__file__).parent / "fakes"))
 
 from relief_anything.build import Backends  # noqa: E402 - after the path set-up
+from relief_anything.runtime.settings import Settings  # noqa: E402
 from relief_anything.web.app import create_app  # noqa: E402
-from relief_anything.web.settings import Settings  # noqa: E402
 
 FAKES = Backends(
     engine="fake_engine", export="fake_export", photo_ai="fake_photo_ai"

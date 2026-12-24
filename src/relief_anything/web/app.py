@@ -21,16 +21,18 @@ from starlette.exceptions import HTTPException  # 404 and friends
 
 from relief_anything.build import Backends, load_backend
 from relief_anything.contracts import LIMITS, ReliefError
-from relief_anything.web import routes_jobs, routes_subject, routes_uploads
 
-# Parts of the service that the factory connects.
+# Settings come from the shared runtime, the routes and their parts from here.
+from relief_anything.runtime.settings import Settings
+from relief_anything.web import routes_jobs, routes_subject, routes_uploads
 from relief_anything.web.errors import ApiError, error_response
 from relief_anything.web.jobs import JobManager
+
+# The guard around all routes and the shared state behind them.
 from relief_anything.web.middleware import GuardMiddleware
 from relief_anything.web.services import Services, services_of
 
-# Configuration and data folder.
-from relief_anything.web.settings import Settings
+# Data folder, cut-outs and preview workers.
 from relief_anything.web.storage import Storage
 from relief_anything.web.subjects import SubjectManager
 from relief_anything.web.warm import PreviewPool

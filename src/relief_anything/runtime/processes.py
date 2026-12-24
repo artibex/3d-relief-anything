@@ -27,7 +27,7 @@ from multiprocessing.connection import wait  # sleep until a worker speaks
 from typing import TYPE_CHECKING  # names used in annotations only
 
 # What a worker does to itself, shared with the warm workers.
-from relief_anything.web.worker_setup import (
+from relief_anything.runtime.worker_setup import (
     MEGABYTE,
     Limits,
     apply_limits,

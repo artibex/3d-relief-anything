@@ -13,7 +13,7 @@ from techdoc_yaml import parse_yaml  # compose files without a dependency
 
 # Decorator names that declare a route.
 HTTP_METHODS = ("get", "post", "put", "patch", "delete")
-SETTINGS_FILE = "src/relief_anything/web/settings.py"
+SETTINGS_FILE = "src/relief_anything/runtime/settings.py"
 SETTINGS_PREFIX = "RELIEF_"
 # A row of the settings table in the README: name, default, meaning.
 SETTINGS_ROW = re.compile(r"^\| `(RELIEF_\w+)` \|([^|]*)\|([^|]*)\|", re.MULTILINE)

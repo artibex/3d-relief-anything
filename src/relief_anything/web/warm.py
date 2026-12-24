@@ -5,7 +5,7 @@ A worker is reused for many calls, so a slider does not pay for a new Python
 process. A crash, an endless or a too large calculation only ends that worker.
 A newer call with the same key makes a waiting older one superseded.
 
-This module must not import numpy at the top, like ``processes``.
+This module must not import numpy at the top, like ``runtime.processes``.
 """
 from __future__ import annotations
 
@@ -20,9 +20,8 @@ from concurrent.futures import ThreadPoolExecutor  # one thread per worker
 from contextlib import asynccontextmanager  # turn of one client
 from dataclasses import dataclass  # ticket record
 
-from relief_anything.web import resources
-from relief_anything.web.errors import ApiError
-from relief_anything.web.processes import (
+from relief_anything.runtime import resources
+from relief_anything.runtime.processes import (
     MEMORY_CHECK_SECONDS,
     POLL_SECONDS,
     death_of,
@@ -33,8 +32,9 @@ from relief_anything.web.processes import (
 )
 
 # Limits of the previews.
-from relief_anything.web.settings import Settings
-from relief_anything.web.worker_setup import Limits, apply_limits, watch_parent
+from relief_anything.runtime.settings import Settings
+from relief_anything.runtime.worker_setup import Limits, apply_limits, watch_parent
+from relief_anything.web.errors import ApiError
 
 MAX_CALLS = 200  # a worker is replaced afterwards, so nothing piles up
 BUSY_RETRY_SECONDS = 2  # advice to a client that found the queue full

@@ -9,8 +9,8 @@ import pytest  # fixtures and raises
 
 from relief_anything import build  # unit under test
 from relief_anything.contracts import ReliefError, ReliefRequest
-from relief_anything.web import processes, resources, worker_setup
-from relief_anything.web.settings import Settings
+from relief_anything.runtime import processes, resources, worker_setup
+from relief_anything.runtime.settings import Settings
 
 from .conftest import FAKES, is_alive, recorded_pids, wait_until
 

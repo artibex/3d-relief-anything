@@ -12,8 +12,8 @@ import zipfile  # archive download
 from fastapi.testclient import TestClient  # in-process HTTP
 from PIL import Image  # preview checks
 
+from relief_anything.runtime.settings import Settings
 from relief_anything.web.app import create_app
-from relief_anything.web.settings import Settings
 
 # Application with the fakes, test pictures and waiting.
 from .conftest import draw_logo, image_bytes, running_app, wait_until
