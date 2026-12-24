@@ -116,20 +116,21 @@ def _decode(data: bytes) -> np.ndarray:
         raise ReliefError("image_unreadable", "cannot decode") from error
 
 
-def read_image(path: Path) -> tuple[np.ndarray, bool]:
-    """Read an upload and report whether it was a vector file.
+def read_image(path: Path) -> tuple[np.ndarray, bool, bool]:
+    """Read an upload and report what the reading did to a vector file.
 
     Args:
         path: PNG, JPEG, WebP, SVG or SVGZ file.
 
     Returns:
-        (RGBA uint8 array, True for SVG input).
+        (RGBA uint8 array, True for SVG input, True when its effects are missing).
     """
     data = _read_bytes(Path(path))  # size checked
     vector = is_svg(data)  # decided by content, not by the suffix
+    effects_removed = False  # only drawings have effects
     if vector:  # render first, then decode like any PNG
-        data = rasterise_svg(data)
-    return _decode(data), vector
+        data, effects_removed = rasterise_svg(data)
+    return _decode(data), vector, effects_removed
 
 
 def load_image(path: Path) -> np.ndarray:

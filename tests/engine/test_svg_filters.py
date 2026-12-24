@@ -51,7 +51,7 @@ def test_normal_glows_and_shadows_look_the_same(filters, monkeypatch):
         assert (written in filters) == (written in text)
     expected = bytes(resvg_py.svg_to_bytes(svg_string=text))
     # Same pixels as the renderer in this process.
-    assert rasterise_svg(document(filters)) == expected
+    assert rasterise_svg(document(filters)) == (expected, False)
 
 
 @pytest.mark.parametrize(
@@ -151,7 +151,7 @@ def test_a_filter_over_the_time_limit_is_left_out(shape, monkeypatch):
     # The reference is the same drawing that never had a filter.
     plain = sanitise_svg(document("", without))
     expected = bytes(resvg_py.svg_to_bytes(svg_string=plain))
-    assert rasterise_svg(document(filters, scaled)) == expected
+    assert rasterise_svg(document(filters, scaled)) == (expected, True)
 
 
 def test_css_filter_functions_are_limited_too(monkeypatch):
@@ -161,7 +161,7 @@ def test_css_filter_functions_are_limited_too(monkeypatch):
     plain = sanitise_svg(document("", '<rect width="100" height="100"/>'))
     # Three hundred blurs take far longer than the limit.
     expected = bytes(resvg_py.svg_to_bytes(svg_string=plain))
-    assert rasterise_svg(document("", shape)) == expected
+    assert rasterise_svg(document("", shape)) == (expected, True)
 
 
 def test_drawings_without_filters_are_rendered_here(monkeypatch):

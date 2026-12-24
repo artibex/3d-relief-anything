@@ -41,6 +41,7 @@ class Study:
     lab: np.ndarray  # smoothed analysis image in Lab
     inside: np.ndarray  # material mask of the analysis image
     key: tuple  # file identity and options, for cached results
+    effects_removed: bool = False  # the drawing was rendered without its filters
 
 
 def resize_image(image: np.ndarray, long_side_px: int) -> np.ndarray:
@@ -69,12 +70,13 @@ def decoded_image(path) -> tuple:
         path: Upload location.
 
     Returns:
-        (RGBA image, (width, height) of the upload, True for SVG).
+        (RGBA image, (width, height) of the upload, True for SVG, True when the
+        effects of the drawing are missing).
     """
-    full, vector = read_image(path)  # size limits applied here
+    full, vector, effects_removed = read_image(path)  # size limits applied here
     size = (full.shape[1], full.shape[0])  # as uploaded
     rgba = resize_image(full, min(max(size), settings.MAX_WORK_PX))  # keep
-    return rgba, size, vector
+    return rgba, size, vector, effects_removed
 
 
 def study_image(path, mode: str = "auto",
@@ -109,7 +111,7 @@ def examine_image(path, identity: tuple, mode: str,
         The study of the image.
     """
     # other options reuse the decoded pixels
-    rgba, size, vector = CACHE.get_or_make(
+    rgba, size, vector, effects_removed = CACHE.get_or_make(
         ("image", identity), lambda: decoded_image(path))
     small = resize_image(rgba, min(max(rgba.shape[:2]), settings.ANALYSIS_PX))
     rgb, alpha = small[..., :3], small[..., 3]  # colour and transparency
@@ -123,7 +125,7 @@ def examine_image(path, identity: tuple, mode: str,
     if resolved == "photo":  # stronger smoothing before quantising
         lab = rgb_to_lab(smooth_image(rgb, resolved))
     return Study(rgba, size, vector, background, resolved, lab, inside,
-                 (identity, mode, background_mode))
+                 (identity, mode, background_mode), effects_removed)
 
 
 def colour_groups(study: Study) -> list:

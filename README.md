@@ -265,6 +265,9 @@ marks the subject of a photo.
   until it is deleted.
 * SVG files that reference other files (`href`, `url()`, entities) are refused;
   the container has the DejaVu fonts only, so convert text to paths.
+* SVG effects that are too expensive to calculate (more than 25 CPU seconds or
+  1 GiB, for example wide outlines or many stacked shadows) are left out, and
+  the page says so.
 * The live 3D view works with a reduced resolution, so fine lines and engravings
   can differ slightly; the downloads have the full detail.
 * Large sizes, several sizes or many colours need more time and memory. Plan

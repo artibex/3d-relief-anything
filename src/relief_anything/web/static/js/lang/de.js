@@ -167,6 +167,7 @@ export default {
   colour_dark_blue: "Dunkelblau",
   colour_purple: "Violett",
   colour_magenta: "Magenta",
+  warning_effects_removed: "Effekte wie Schatten oder Weichzeichner waren zu aufwendig zu berechnen. Die Zeichnung wird ohne sie gezeigt.",
   warning_low_resolution: "Das Bild ist klein. Kanten können stufig werden.",
   warning_background_not_removed: "Kein einfarbiger Hintergrund gefunden. Das Motiv bleibt rechteckig.",
   warning_base_colour_added: "Das Bild hat nur eine Farbe. Eine Grundfarbe wurde ergänzt.",

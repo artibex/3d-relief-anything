@@ -98,7 +98,7 @@ def write_cut_out(
         ReliefError: ai_unavailable, not_enough_memory or an image error.
     """
     progress(0.05, "subject_load")
-    rgba, _size, vector = decoded_image(source)
+    rgba, _size, vector, _effects_removed = decoded_image(source)
     # Drawings and images with real transparency are cut out already.
     if vector or has_transparency(rgba[..., 3]):
         return ("already_transparent",)

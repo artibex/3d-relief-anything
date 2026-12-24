@@ -1,7 +1,7 @@
 """Safe rasterising of uploaded SVG files.
 
-Usage: ``rasterise_svg(data) -> PNG bytes``. References to files or
-URLs are removed before rendering, so an upload can never read the
+Usage: ``rasterise_svg(data) -> (PNG bytes, effects removed)``. References to files
+or URLs are removed before rendering, so an upload can never read the
 server's disk or the network.
 """
 import gzip  # .svgz uploads
@@ -270,26 +270,31 @@ def _render_here(text: str) -> bytes:
     return bytes(png)
 
 
-def rasterise_svg(data: bytes) -> bytes:
+def rasterise_svg(data: bytes) -> tuple[bytes, bool]:
     """Render an uploaded SVG to PNG.
 
     Args:
         data: File content.
 
     Returns:
-        PNG bytes with the long side at the raster resolution.
+        (PNG bytes with the long side at the raster resolution, True when the
+        effects of the drawing had to be left out).
     """
     root = _sanitised_tree(data)  # safe and correctly sized
     text = _written(root)
     # CSS filter functions work without a filter element, so the word decides.
     if "filter" not in text:
-        return _render_here(text)
+        return _render_here(text), False
     png = render_limited(text, render.RENDER_CPU_SECONDS)
+    # The usual case: the drawing is rendered as it was written.
+    if png is not None:
+        return png, False
     # Too expensive: the same drawing without its effects.
-    if png is None:
-        remove_filters(root)
-        png = render_limited(_written(root), render.PLAIN_CPU_SECONDS)
+    remove_filters(root)
+    plain_text = _written(root)
+    png = render_limited(plain_text, render.PLAIN_CPU_SECONDS)
     # Then it is the drawing itself that cannot be rendered.
     if png is None:
         raise ReliefError("image_unreadable", "SVG render failed")
-    return png
+    # The word may only have been a name; then nothing was taken away.
+    return png, plain_text != text

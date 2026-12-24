@@ -7,9 +7,10 @@ import logging  # note when a limit was hit
 import subprocess  # interpreter that may be killed
 import sys  # its path
 
-RENDER_CPU_SECONDS = 10  # a shadow over the whole canvas takes about 4
-# For the drawing without its filters: heavy shapes may need longer than effects.
-PLAIN_CPU_SECONDS = 30
+# Both attempts must fit into the preview limit of 60 s (RELIEF_PREVIEW_TIMEOUT_S):
+# 25 s + 20 s here, 15 s left for worker start, analysis and surface (measured: 3 s).
+RENDER_CPU_SECONDS = 25  # a shadow over a group of 100 shapes takes about 10
+PLAIN_CPU_SECONDS = 20  # the drawing without its filters, mostly about 1 s
 WALL_PER_CPU_SECOND = 4  # also when the machine is busy
 RENDER_MEMORY_BYTES = 1024 * 1024 * 1024  # a plain filter takes about 140 MB
 LOGGER = logging.getLogger(__name__)

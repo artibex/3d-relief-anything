@@ -311,6 +311,8 @@ def plate_warnings(task: PlateTask, work: Working, bridged: bool) -> tuple:
         Tuple of codes.
     """
     found = []  # collected codes
+    if task.study.effects_removed:  # the plate shows the drawing without them
+        found.append("effects_removed")
     coarse = work.source_pitch_mm > settings.LOW_RESOLUTION_PITCH_MM
     if coarse and not task.study.vector:  # same answer at any resolution
         found.append("low_resolution")  # soft edges at this size

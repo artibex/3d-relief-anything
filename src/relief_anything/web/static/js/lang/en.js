@@ -167,6 +167,7 @@ export default {
   colour_dark_blue: "Dark blue",
   colour_purple: "Purple",
   colour_magenta: "Magenta",
+  warning_effects_removed: "Effects such as shadows or blurs were too demanding to calculate. The drawing is shown without them.",
   warning_low_resolution: "The image is small. Edges may look soft or stepped.",
   warning_background_not_removed: "No plain background found. The motif stays rectangular.",
   warning_base_colour_added: "The image has only one colour. A base colour was added.",

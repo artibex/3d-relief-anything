@@ -55,6 +55,15 @@ A job looks like this:
  "warnings": ["low_resolution"]}
 ```
 
+## Warnings
+
+`warnings` of an analysis and of a job, and `notes` in the header of a surface,
+hold stable codes that the page translates. One of them, `effects_removed`, means
+that the filters of a drawing (shadows, blurs, lighting) took more than 25 CPU
+seconds or 1 GiB, so the drawing was rendered without them. The command line
+prints it as `warning: effects_removed`. The PNG of `…/preview` has no place for
+warnings; the page shows those of the analysis.
+
 ## Subject cut-out (optional)
 
 `"photo_ai": true` in `/api/config` means that the server can cut out the main

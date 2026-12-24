@@ -243,6 +243,8 @@ def analysis_warnings(study: Study, base_added: bool,
         Tuple of codes.
     """
     found = []  # collected codes
+    if study.effects_removed:  # the drawing looks different from the file
+        found.append("effects_removed")
     long_side = max(study.size)  # source resolution
     if not study.vector and long_side < settings.LOW_RESOLUTION_PX:
         found.append("low_resolution")  # edges will be soft
