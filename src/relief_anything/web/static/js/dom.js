@@ -20,8 +20,8 @@ export function element(tag, properties = {}, ...children) {
   return node;
 }
 
-// A radio button or check box with its label.
-export function choice(type, name, value, checked, label, onChange) {
+// A radio button or check box with its label; "state" is how it starts and reports.
+export function choice(type, name, value, { checked, label, onChange }) {
   const input = element("input", { type, name, value, id: `${name}-${value}` });
   input.checked = checked;
   // Callers that only read the state later pass no handler.

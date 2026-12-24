@@ -105,8 +105,13 @@ function colourSlider() {
 function renderOutlines() {
   // Four exclusive choices.
   byId("outlines").replaceChildren(...OUTLINES.map((outline) =>
-    choice("radio", "outline", outline, model.values.outline === outline,
-      t(`outline_${outline}`), () => change("outline", outline, true))));
+    // Name and value are the outline itself.
+    choice("radio", "outline", outline, {
+      checked: model.values.outline === outline,
+      label: t(`outline_${outline}`),
+      // A click is a finished choice.
+      onChange: () => change("outline", outline, true),
+    })));
 }
 
 // Grouped by vendor, the own bed comes without a group.
@@ -151,18 +156,24 @@ function renderBuildChoices() {
     (on ? [...list, value] : list.filter((entry) => entry !== value));
   // Further plates next to the one on screen.
   byId("extra-sizes").replaceChildren(...EXTRA_SIZES.map((size) =>
-    choice("checkbox", "size", size, model.values.extra_sizes.includes(size), `${size} mm`,
-      (input) => change("extra_sizes",
-        // Ticked sizes are built as well.
-        toggled(model.values.extra_sizes, size, input.checked), true))));
+    choice("checkbox", "size", size, {
+      checked: model.values.extra_sizes.includes(size),
+      // The value is the long side of the plate.
+      label: `${size} mm`,
+      // Ticked sizes are built as well.
+      onChange: (input) =>
+        change("extra_sizes", toggled(model.values.extra_sizes, size, input.checked), true),
+    })));
   // All three are ticked at the start.
   byId("build-variants").replaceChildren(...VARIANTS.map((variant) =>
-    choice("checkbox", "build", variant, model.values.variants.includes(variant),
-      variantLabel(variant),
-      // Same handling as the sizes.
-      (input) => change("variants",
-        // An unticked variant is not built.
-        toggled(model.values.variants, variant, input.checked), true))));
+    choice("checkbox", "build", variant, {
+      checked: model.values.variants.includes(variant),
+      // The same names as on the view switch.
+      label: variantLabel(variant),
+      // Same handling as the sizes: an unticked variant is not built.
+      onChange: (input) =>
+        change("variants", toggled(model.values.variants, variant, input.checked), true),
+    })));
 }
 
 // Create every control again, for a new language or a restored state.

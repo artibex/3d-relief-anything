@@ -134,10 +134,16 @@ function moveButtons(index, name) {
 // Base plate or relief in the two-colour version.
 function sideChoice(colour, index, name) {
   const radios = ["base", "relief"].map((side) =>
-    choice("radio", "side", side, colour.two_colour_group === side, t(`side_${side}`), () => {
-      // The two-colour picture changes.
-      model.palette[index] = { ...model.palette[index], two_colour_group: side };
-      changed();
+    // Exactly one of the two sides is picked.
+    choice("radio", "side", side, {
+      checked: colour.two_colour_group === side,
+      // "Base plate" or "relief".
+      label: t(`side_${side}`),
+      onChange: () => {
+        // The two-colour picture changes.
+        model.palette[index] = { ...model.palette[index], two_colour_group: side };
+        changed();
+      },
     }));
   const legend = element("legend", { text: t("two_side", { name }) });
   // One group per colour.

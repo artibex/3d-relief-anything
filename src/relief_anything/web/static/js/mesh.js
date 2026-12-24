@@ -79,11 +79,27 @@ function shades(cells, x, y, level) {
 
 const allEqual = (values) => values.every((value) => value === values[0]);
 
+// The floor spans every stretch of inside pixels; call the result for each pixel of a row.
+function floorOfRow(quads, y) {
+  let inside = -1; // first pixel of the running floor stretch
+  return (x, level) => {
+    if (level !== OUTSIDE && inside < 0) inside = x;
+    // The stretch ends at the first pixel outside the plate.
+    if (level === OUTSIDE && inside >= 0) {
+      quads.add([[inside, y, 0, FLOOR], [x, y, 0, FLOOR],
+        // The floor faces the print bed.
+        [x, y + 1, 0, FLOOR], [inside, y + 1, 0, FLOOR]], 0);
+      inside = -1;
+    }
+  };
+}
+
 // Top faces and floor of one pixel row; flat neighbours are joined into one quad.
 function addRow(cells, quads, y) {
   let start = 0; // first pixel of the running flat stretch
   let run = null; // {level, shade} of it
-  let inside = -1; // first pixel of the running floor stretch
+  const extendFloor = floorOfRow(quads, y);
+  // Ends the flat stretch before the pixel "end".
   const close = (end) => {
     if (!run) return;
     const { level, shade } = run;
@@ -96,14 +112,7 @@ function addRow(cells, quads, y) {
   for (let x = 0; x <= cells.width; x += 1) {
     // Walk the row until something changes.
     const level = cells.level(x, y);
-    // The floor spans every stretch of inside pixels.
-    if (level !== OUTSIDE && inside < 0) inside = x;
-    if (level === OUTSIDE && inside >= 0) {
-      quads.add([[inside, y, 0, FLOOR], [x, y, 0, FLOOR],
-        // The floor faces the print bed.
-        [x, y + 1, 0, FLOOR], [inside, y + 1, 0, FLOOR]], 0);
-      inside = -1;
-    }
+    extendFloor(x, level);
     if (level === OUTSIDE) {
       // A different height ends the flat quad.
       close(x);

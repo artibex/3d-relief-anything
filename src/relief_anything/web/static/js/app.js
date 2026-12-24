@@ -84,6 +84,16 @@ function scheduleAnalysis(done) {
   analysisTimer = setTimeout(analyseAgain, done ? PAUSE_MS : ANALYSIS_PAUSE_MS);
 }
 
+// Show a changed value at once and ask the server for what it changes.
+function applyChange(field, done, analysis) {
+  // Heights and colours are visible at once, the server confirms them.
+  stage.refreshLook();
+  refreshControls();
+  if (analysis) scheduleAnalysis(done);
+  // Size, border and shape need a new height field.
+  else if (!BUILD_FIELDS.has(field)) stage.requestSurface(done ? RELEASE_MS : PAUSE_MS);
+}
+
 // Every control of the page ends up here.
 function change(field, value, done) {
   if (!model.upload) return;
@@ -93,17 +103,9 @@ function change(field, value, done) {
   if (field === "printer_id") rememberPrinter(value);
   const analysis = ANALYSIS_FIELDS.has(field);
   // An unchanged value costs no request.
-  if (!same) {
-    // Heights and colours are visible at once, the server confirms them.
-    stage.refreshLook();
-    refreshControls();
-    if (analysis) scheduleAnalysis(done);
-    // Size, border and shape need a new height field.
-    else if (!BUILD_FIELDS.has(field)) stage.requestSurface(done ? RELEASE_MS : PAUSE_MS);
-  } else if (done && !analysis) {
-    // A release after dragging repeats the value.
-    stage.flushSurface();
-  }
+  if (!same) applyChange(field, done, analysis);
+  // A release after dragging repeats the value.
+  else if (done && !analysis) stage.flushSurface();
   if (done && !analysis) commit();
 }
 

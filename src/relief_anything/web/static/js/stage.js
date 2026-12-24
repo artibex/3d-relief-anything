@@ -1,6 +1,6 @@
 // The model side of the workspace: view switch, live model, view buttons.
 import * as api from "./api.js";
-import { byId, choice, element, showError } from "./dom.js";
+import { byId, choice, showError } from "./dom.js";
 // What the engine changed, shown over the model.
 import { setPreviewHints } from "./hints.js";
 import { t } from "./i18n.js";
@@ -181,13 +181,19 @@ function showViewText() {
 // The switch between the three print methods.
 export function renderViews(onChange) {
   byId("views").replaceChildren(...VARIANTS.map((variant) =>
-    choice("radio", "view", variant, model.view === variant, variantLabel(variant), () => {
-      // The request is built from this choice.
-      model.view = variant;
-      showViewText();
-      // Heights differ between the methods, so ask at once.
-      requestSurface(0);
-      onChange();
+    // One radio button per print method.
+    choice("radio", "view", variant, {
+      checked: model.view === variant,
+      // The same names as on the build tick boxes.
+      label: variantLabel(variant),
+      onChange: () => {
+        // The request is built from this choice.
+        model.view = variant;
+        showViewText();
+        // Heights differ between the methods, so ask at once.
+        requestSurface(0);
+        onChange();
+      },
     })));
   showViewText();
 }

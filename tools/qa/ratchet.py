@@ -18,13 +18,4 @@ NESTING: dict[str, tuple[int, str]] = {}
 
 # (file, rule, function or "") -> (value or count it had, reason). See
 # tools/qa/oxlintrc.json for the limits.
-JAVASCRIPT: dict[tuple[str, str, str], tuple[int, str]] = {
-    ("src/relief_anything/web/static/js/app.js", "complexity", "change"): (
-        11, "package ui: one branch per control"),
-    ("src/relief_anything/web/static/js/mesh.js", "complexity", "addRow"): (
-        12, "package ui: mesh walls have one case per side"),
-    ("src/relief_anything/web/static/js/dom.js", "max-params", "choice"): (
-        6, "package ui: builder of a choice list"),
-    ("src/relief_anything/web/static/js/stage.js", "no-unused-vars", "element"): (
-        1, "package ui: unused import, remove it"),
-}
+JAVASCRIPT: dict[tuple[str, str, str], tuple[int, str]] = {}
