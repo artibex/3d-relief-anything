@@ -131,6 +131,7 @@ def measure(folder: Path) -> Stored | None:
     Returns:
         The record, or None when the folder is gone.
     """
+    # The folder's own time stamp is renewed by every use.
     try:
         used = folder.stat().st_mtime
     except OSError:
@@ -161,12 +162,14 @@ def beyond_share(
         if item.folder in owners:
             held[owners[item.folder]].append(item)
     chosen = []
+    # Each client is judged on its own folders only.
     for items in held.values():
         excess = sum(item.size for item in items) - share
         # The newest folder is what the client has just made and wants to fetch.
         for item in items[:-1]:
             if excess <= 0:
                 break
+            # A running job or a request in progress keeps its folder.
             if item.folder not in busy:
                 chosen.append(item)
                 excess -= item.size
@@ -192,6 +195,7 @@ def beyond_limit(
         # Somebody may still want to fetch a young result.
         if excess <= 0 or item.created > latest:
             break
+        # Folders in use are passed over, the next oldest one goes instead.
         if item.folder not in busy:
             chosen.append(item)
             excess -= item.size
@@ -300,6 +304,7 @@ class Storage:
             Context of the hold.
         """
         self.hold(folder)
+        # Released also when the request fails.
         try:
             yield
         finally:

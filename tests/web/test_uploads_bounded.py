@@ -171,11 +171,14 @@ def test_a_steady_body_without_an_end_is_dropped(tmp_path, monkeypatch):
         for _ in range(STUCK_SECONDS * 20):
             if upload.task.done():
                 break
+            # Always in time and above the minimum speed.
             upload.feed(bytes(4096))
             await asyncio.sleep(0.05)
+        # Ended by the server, or the wait below gives up.
         return await upload.answer()
 
     status, code, headers = asyncio.run(scenario())
+    # The same answer as for a stalled body.
     assert (status, code, headers["connection"]) == (408, "busy", "close")
 
 
@@ -198,6 +201,7 @@ def test_the_total_time_fits_a_slow_line(
     """20 MB at 1 Mbit/s arrive; a holder of places is cut off after 4 minutes."""
     clock = [0.0]  # simulated seconds
     sent = [0]
+    # The reader takes its time from this clock.
     monkeypatch.setattr(bodies, "loop_time", lambda: clock[0])
 
     async def piece():
@@ -205,17 +209,20 @@ def test_the_total_time_fits_a_slow_line(
         clock[0] += 1.0
         size = min(bytes_per_second, DEFAULT_BODY - sent[0])
         sent[0] += size
+        # The last piece says so.
         more = sent[0] < DEFAULT_BODY
         return {"type": "http.request", "body": bytes(size), "more_body": more}
 
     async def read_all() -> bool:
         """Read the body to its end. Returns: False when it was cut off."""
         receive = bodies.bounded_receive(piece, DEFAULT_BODY)
+        # Read like the form parser does, piece by piece.
         try:
             while (await receive())["more_body"]:
                 pass
         except bodies.SlowBodyError:
             return False
+        # Every byte arrived.
         return True
 
     assert (asyncio.run(read_all()), clock[0]) == (arrives, seconds)
@@ -307,6 +314,7 @@ async def cancelled_upload(app) -> None:
     """Have the server give up a request. Args: app. Returns: nothing."""
     upload = Upload(app, "10.0.0.1")
     upload.feed(FIRST_PIECE)
+    # Cancelled while it waits for the rest of the body.
     await asyncio.sleep(0.05)
     upload.task.cancel()
     # The cancellation is the expected end.

@@ -36,7 +36,7 @@ def noise(seed: int = 0) -> bytes:
     Returns:
         File content of about 120 KB.
     """
-    pixels = random.Random(seed).randbytes(EDGE * EDGE * 3)
+    pixels = random.Random(seed).randbytes(EDGE * EDGE * 3)  # noqa: S311 - no secret
     buffer = io.BytesIO()
     Image.frombytes("RGB", (EDGE, EDGE), pixels).save(buffer, "PNG")
     return buffer.getvalue()
@@ -66,9 +66,11 @@ def post(client: TestClient, count: int) -> list[str]:
         Upload ids, the oldest first.
     """
     ids = []
+    # A different picture each time.
     for number in range(count):
         response = upload(client, noise(number))
         assert response.status_code == 201, response.text
+        # The id is what the tests follow up.
         ids.append(response.json()["id"])
     return ids
 
@@ -115,6 +117,7 @@ def test_one_client_cannot_lock_out_another(tmp_path):
         # Using every folder keeps none of them young.
         for upload_id in hogged:
             hog.post(f"/api/uploads/{upload_id}/analysis", json={})
+        # The second address needs the room the first one holds.
         others = post(visitor(client, "10.0.0.8"), 5)
         assert all(kept(data, others[-4:]))
         assert bytes_of(data, hogged) <= SHARE + bytes_of(data, hogged[-1:])
@@ -123,8 +126,8 @@ def test_one_client_cannot_lock_out_another(tmp_path):
             assert path.is_dir() or b"10.0.0." not in path.read_bytes(), path
 
 
-def test_running_jobs_stay_and_so_does_their_source(tmp_path, monkeypatch):
-    """Making room removes neither a running job nor the upload being copied."""
+def test_running_jobs_stay_above_the_share(tmp_path, monkeypatch):
+    """Making room never removes the folder of a running job."""
     data = tmp_path / "data"
     # Builds take far longer than this test; analyses are not delayed.
     monkeypatch.setenv("FAKE_ENGINE_DELAY", "600")
@@ -132,13 +135,10 @@ def test_running_jobs_stay_and_so_does_their_source(tmp_path, monkeypatch):
         first = upload(client, noise()).json()
         body = {"upload_id": first["id"], "request": relief_request(first)}
         running = client.post("/api/jobs", json=body).json()["job_id"]
-        later = post(client, 3)
-        # The first upload is the oldest and the client is above his share now.
-        post(client, 1)
-        second = upload(client, noise(9)).json()
-        body = {"upload_id": later[1], "request": relief_request(second)}
-        assert client.post("/api/jobs", json=body).status_code == 202
-        post(client, 6)
+        # The job is now the second oldest folder of a client far above its share.
+        post(client, 12)
+        assert kept(data, [first["id"]]) == [False]
+        # The job folder would have been next in line.
         state = client.get(f"/api/jobs/{running}").json()["state"]
         assert state in ("queued", "running")
         assert (data / "jobs" / running / "input.png").is_file()
@@ -149,9 +149,10 @@ def test_the_upload_of_a_job_is_not_removed_to_make_room_for_it(tmp_path):
     data = tmp_path / "data"
     with running_app(data, data_max_mb=QUOTA_MB) as client:
         first = upload(client, noise()).json()
-        # Five more uploads put the client above his share.
+        # Five uploads put the client above its share; nothing is removed yet.
         post(client, 4)
         assert kept(data, [first["id"]]) == [True]
+        # Asking for the job makes room, and the source is the oldest folder.
         body = {"upload_id": first["id"], "request": relief_request(first)}
         response = client.post("/api/jobs", json=body)
         assert response.status_code == 202, response.text
@@ -166,11 +167,13 @@ def test_after_a_restart_age_counts_from_creation(tmp_path):
     for number, upload_id in enumerate(before):
         # All older than the minimum age, the first one the oldest.
         age(data / "uploads" / upload_id, 30 - number)
+    # The restart forgets who made what.
     with running_app(data, data_max_mb=QUOTA_MB) as client:
         assert client.app.state.services.storage.owners == {}
         # Using the oldest one renews its expiry, not its age.
         used = client.post(f"/api/uploads/{before[0]}/analysis", json={})
         assert used.status_code == 200
+        # Together with the old ones this is more than the whole folder holds.
         after = post(client, 5)
         assert kept(data, before) == [False, True, True, True, True]
         assert all(kept(data, after))
@@ -181,6 +184,7 @@ def test_young_folders_of_an_earlier_run_still_count(tmp_path):
     data = tmp_path / "data"
     with running_app(data) as client:
         before = post(client, 9)
+    # The same data, now with a limit that is already exceeded.
     with running_app(data, data_max_mb=QUOTA_MB) as client:
         refused = upload(client, noise())
         assert refused.status_code == 507
@@ -199,18 +203,23 @@ def published_data(data: Path) -> tuple[str, str]:
     upload_id, job_id = "A" * 22, "B" * 22
     source = data / "uploads" / upload_id
     result = data / "jobs" / job_id
+    # The layout of that version: one folder per upload and per job.
     (result / "out").mkdir(parents=True)
     source.mkdir(parents=True)
     # That version left its folders readable for everybody.
     for folder in (data, source.parent, source, result.parent, result):
         folder.chmod(0o755)
+    # An upload is its image and its name.
     (source / "image.png").write_bytes(noise())
     (source / "upload.json").write_text(json.dumps({"name": "logo"}))
+    # A finished job is its input, its output and its record.
     (result / "input.png").write_bytes(noise())
     (result / "out" / "model.stl").write_bytes(b"solid model")
+    # The job record as that version wrote it.
     entry = {"file": "model.stl", "name": "logo.stl", "kind": "stl"}
     record = {"job_id": job_id, "slug": "logo", "state": "done", "progress": 1.0}
     record |= {"step": "done", "error": "", "warnings": []}
+    # Its one result file, as the download route reads it.
     record["files"] = [{**entry, "variant": "two", "size": 11}]
     (result / "job.json").write_text(json.dumps(record))
     return upload_id, job_id
@@ -224,6 +233,7 @@ def test_data_of_the_published_version_still_works(tmp_path):
         assert client.get(f"/api/jobs/{job_id}/files/0").content == b"solid model"
         analysis = client.post(f"/api/uploads/{upload_id}/analysis", json={})
         assert analysis.status_code == 200
+        # A day of use is simulated by moving both folders into the past.
         age(data / "uploads" / upload_id, 30)
         age(data / "jobs" / job_id, 20)
         # Two clients at their share fill the folder; the old one gives way first.

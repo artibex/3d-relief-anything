@@ -163,9 +163,11 @@ class GuardMiddleware:
         peer = (scope.get("client") or ("unknown", 0))[0]
         headers = Headers(scope=scope)
         trusted = self.settings.trusted_proxies
+        # One unknown name among all the claimed ones is enough to refuse.
         for host in security.claimed_hosts(peer, headers, trusted):
             if not security.is_known_host(host, self.allowed_hosts):
                 self._log_refused_host(host)
+                # A person gets sentences, a program gets the code.
                 if self._is_page_request(scope, headers):
                     return host_page.response()
                 return error_response("unknown_host", field=security.HOSTS_SETTING)

@@ -189,6 +189,7 @@ def test_refused_names_cannot_flood_the_log(tmp_path, monkeypatch, caplog):
     clock = [1000.0]  # simulated seconds
     monkeypatch.setattr(security.time, "monotonic", lambda: clock[0])
     client = client_of(tmp_path)
+    # All within one instant of the simulated clock.
     for _ in range(50):
         assert answer(client, "evil.example").status_code == 421
     assert len(caplog.records) == HOST_LINES_PER_MINUTE
@@ -209,6 +210,7 @@ def test_a_browser_gets_a_readable_page(tmp_path, root_path, path):
     """A person reads what happened in two languages, without the name sent."""
     client = client_of(tmp_path, root_path=root_path)
     headers = {"host": "evil.example", "accept": BROWSER_ACCEPT}
+    # A redirect of the sub path must not come before the refusal.
     response = client.get(path, headers=headers, follow_redirects=False)
     assert response.status_code == 421
     assert response.headers["content-type"].startswith("text/html")
@@ -221,8 +223,10 @@ def test_a_browser_gets_a_readable_page(tmp_path, root_path, path):
     style = page.split("<style>")[1].split("</style>")[0]
     digest = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
     policy = response.headers["content-security-policy"]
+    # The directive carries exactly the hash of what the page contains.
     assert f"style-src 'self' 'sha256-{digest}'" in policy
     assert "unsafe" not in policy
+    # Every other protection is the same as on any answer.
     for name, value in security.SECURITY_HEADERS.items():
         assert response.headers[name] == value
 
@@ -234,6 +238,7 @@ def test_the_api_keeps_its_json(tmp_path, root_path, path):
     """Also a browser that opens an API address reads the code."""
     client = client_of(tmp_path, root_path=root_path)
     headers = {"host": "evil.example", "accept": BROWSER_ACCEPT}
+    # The path decides, whatever the request says it accepts.
     response = client.get(path, headers=headers)
     assert response.json()["error"]["code"] == "unknown_host"
 

@@ -68,6 +68,7 @@ class Services:
         limit = self.settings.data_max_mb * MEGABYTE
         share = limit // CLIENT_SHARE
         full = self.storage.total_bytes() >= limit
+        # Nothing to do while there is room and the caller keeps to its share.
         if not full and self.storage.owned_bytes(client) <= share:
             return
         # Expired entries, large shares and then the oldest go first.

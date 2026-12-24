@@ -156,6 +156,7 @@ async def create_upload(
         available = services.subjects.available()
         raise ReliefError("subject_not_ready" if available else "ai_unavailable")
     client = client_of(request)
+    # A client above its share gives up old uploads first.
     await run_in_threadpool(services.ensure_space, client)
     # Every upload gets a folder under a random id.
     upload_id, folder = services.storage.create("uploads", client)

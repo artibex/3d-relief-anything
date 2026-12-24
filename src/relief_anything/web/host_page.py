@@ -29,9 +29,8 @@ code { font-family: monospace, monospace; font-size: 1em; font-weight: bold;
 }
 """
 # The policy allows this exact block and no other inline style.
-STYLE_SOURCE = "'sha256-{}'".format(
-    base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
-)
+STYLE_DIGEST = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
+STYLE_SOURCE = f"'sha256-{STYLE_DIGEST}'"
 # German first, then English; the name the browser used is never repeated.
 PAGE = f"""<!doctype html>
 <html lang="de">
