@@ -184,24 +184,36 @@ def test_waiting_request_is_superseded(tmp_path, fault_file, pid_dir):
         assert newest.status_code == 200
 
 
+def answered_sizes(calls: list) -> set:
+    """Check every answered picture against the size that was asked for.
+
+    Args:
+        calls: Pairs of (wanted long side, future of the response).
+
+    Returns:
+        The sizes that got a picture of their own.
+    """
+    answered = set()
+    for size, call in calls:
+        response = call.result()
+        # A superseded call is fine, a foreign answer is not.
+        if response.status_code == 200:
+            assert max(decode(response.content)[0]["size_mm"]) == size
+            answered.add(size)
+    return answered
+
+
 def test_uploads_do_not_mix(tmp_path):
     """One warm worker answers every user with the picture of their upload."""
     with running_app(tmp_path / "data", parallel_previews=1) as client:
         first, second = upload(client).json(), upload(client).json()
-        answered = set()
         with ThreadPoolExecutor(8) as pool:
             calls = [
                 (size, pool.submit(surface, client, up, long_sides_mm=[size]))
                 for up, size in [(first, 60), (second, 90)] * 3
             ]
-            for size, call in calls:
-                response = call.result()
-                # A superseded call is fine, a foreign answer is not.
-                if response.status_code == 200:
-                    assert max(decode(response.content)[0]["size_mm"]) == size
-                    answered.add(size)
-        # Both uploads were really served at least once.
-        assert answered == {60, 90}
+            # Both uploads were really served at least once.
+            assert answered_sizes(calls) == {60, 90}
 
 
 def test_sliders_do_not_hit_the_rate_limit(tmp_path):

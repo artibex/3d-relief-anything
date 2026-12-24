@@ -96,6 +96,28 @@ def _drop_foreign_urls(css: str) -> str:
     return FOREIGN_CSS_URL.sub("none", css[:end]) + css[end:]
 
 
+def _strip_attributes(element: ElementTree.Element) -> None:
+    """Remove the references of one element that leave the document.
+
+    Args:
+        element: Any element of the tree, changed in place.
+
+    Returns:
+        None.
+    """
+    for name in list(element.attrib):  # copy: entries are deleted
+        value = element.attrib[name]  # attribute content
+        local = name.rsplit("}", 1)[-1].lower()  # without namespace
+        if local == "href":  # image, use, feImage ...
+            target = value.strip()  # leading blanks are legal
+            if not (target.startswith("#") or SAFE_DATA_URI.match(target)):
+                del element.attrib[name]  # file path or URL
+        elif local == "base":  # xml:base would rebase references
+            del element.attrib[name]
+        elif "url(" in value.lower():  # paint, filter, style
+            element.attrib[name] = _drop_foreign_urls(value)
+
+
 def _strip_external(root: ElementTree.Element) -> None:
     """Remove every reference that leaves the document.
 
@@ -106,17 +128,7 @@ def _strip_external(root: ElementTree.Element) -> None:
         None.
     """
     for element in root.iter():  # the whole tree
-        for name in list(element.attrib):  # copy: entries are deleted
-            value = element.attrib[name]  # attribute content
-            local = name.rsplit("}", 1)[-1].lower()  # without namespace
-            if local == "href":  # image, use, feImage ...
-                target = value.strip()  # leading blanks are legal
-                if not (target.startswith("#") or SAFE_DATA_URI.match(target)):
-                    del element.attrib[name]  # file path or URL
-            elif local == "base":  # xml:base would rebase references
-                del element.attrib[name]
-            elif "url(" in value.lower():  # paint, filter, style
-                element.attrib[name] = _drop_foreign_urls(value)
+        _strip_attributes(element)
         if element.tag.endswith("style") and element.text:  # CSS block
             sheet = re.sub(r"@import[^;]*;?", "", element.text)  # no imports
             element.text = _drop_foreign_urls(sheet)

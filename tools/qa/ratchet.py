@@ -14,12 +14,7 @@ FILE_LINES: dict[str, tuple[int, str]] = {}
 FUNCTION_LINES: dict[str, tuple[int, str]] = {}
 
 # "file::function" -> (depth it had, reason). Python nesting: 3 blocks.
-NESTING: dict[str, tuple[int, str]] = {
-    "src/relief_anything/engine/svg.py::_strip_external": (
-        4, "package web rewrites the SVG checks"),
-    "tests/web/test_surface.py::test_uploads_do_not_mix": (
-        4, "package web: threads inside the test"),
-}
+NESTING: dict[str, tuple[int, str]] = {}
 
 # (file, rule, function or "") -> (value or count it had, reason). See
 # tools/qa/oxlintrc.json for the limits.
