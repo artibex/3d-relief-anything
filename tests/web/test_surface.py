@@ -4,7 +4,6 @@ from __future__ import annotations
 import gzip  # compressed answer
 import json  # header of the binary form
 import struct  # header length
-import time  # waiting for the slow request
 from concurrent.futures import ThreadPoolExecutor  # overlapping requests
 
 import numpy as np  # pixel arrays
@@ -154,18 +153,22 @@ def test_failed_worker_is_replaced(tmp_path, pid_dir, fault_file, fault, code):
         assert len(workers(pid_dir)) == 2
 
 
-def test_waiting_request_is_superseded(tmp_path, fault_file):
+def test_waiting_request_is_superseded(tmp_path, fault_file, pid_dir):
     """Of two waiting calls of one upload only the newest is computed."""
     limits = {"preview_timeout_s": 3, "parallel_previews": 1}
     with running_app(tmp_path / "data", **limits) as client:
         uploaded = upload(client).json()
+        tickets = client.app.state.services.quick.tickets
+        # From now on a file in pid_dir means: a worker has read the fault.
+        for record in pid_dir.iterdir():
+            record.unlink()
         fault_file.write_text("hang")
         with ThreadPoolExecutor() as pool:
             # The first call blocks the only worker until its time limit.
             running = pool.submit(surface, client, uploaded)
-            time.sleep(0.8)
+            wait_until(lambda: any(pid_dir.iterdir()))
             older = pool.submit(surface, client, uploaded)
-            time.sleep(0.5)
+            wait_until(lambda: len(tickets) == 2)
             # Only the newest call must still work.
             fault_file.write_text("")
             newest = surface(client, uploaded)
@@ -179,7 +182,7 @@ def test_uploads_do_not_mix(tmp_path):
     """One warm worker answers every user with the picture of their upload."""
     with running_app(tmp_path / "data", parallel_previews=1) as client:
         first, second = upload(client).json(), upload(client).json()
-        sizes = {first["id"]: 60, second["id"]: 90}
+        answered = set()
         with ThreadPoolExecutor(8) as pool:
             calls = [
                 (size, pool.submit(surface, client, up, long_sides_mm=[size]))
@@ -190,7 +193,9 @@ def test_uploads_do_not_mix(tmp_path):
                 # A superseded call is fine, a foreign answer is not.
                 if response.status_code == 200:
                     assert max(decode(response.content)[0]["size_mm"]) == size
-        assert len(sizes) == 2
+                    answered.add(size)
+        # Both uploads were really served at least once.
+        assert answered == {60, 90}
 
 
 def test_sliders_do_not_hit_the_rate_limit(tmp_path):

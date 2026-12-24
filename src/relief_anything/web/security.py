@@ -7,13 +7,21 @@ from __future__ import annotations
 
 import ipaddress  # trusted proxy networks
 import math  # whole retry seconds
+import re  # parts of the Host header
 import threading  # limiter state
 import time  # token refill
 from collections.abc import Mapping  # request headers
 from urllib.parse import urlsplit  # origin host
 
+from starlette.datastructures import Headers  # repeated header lines
+
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})  # cannot change anything
+# Name or "[address]", with an optional port; nothing in it can backtrack.
+HOST_HEADER = re.compile(r"(\[[^\[\]]*\]|[^:\[\]]*)(?::\d*)?")
+LOCAL_SUFFIXES = (".localhost", ".local")  # no public DNS answers for these
+HOSTS_SETTING = "RELIEF_ALLOWED_HOSTS"  # named in the refusal
 MAX_CLIENTS = 4096  # limiter memory stays bounded
+IPV6_CLIENT_BITS = 64  # smallest network a subscriber usually gets
 CONTENT_POLICY = "; ".join(
     (
         "default-src 'none'",
@@ -56,25 +64,51 @@ def _is_trusted(address: str, trusted: tuple) -> bool:
     return any(parsed in network for network in trusted)
 
 
-def client_address(peer: str, headers: Mapping[str, str], trusted: tuple) -> str:
+def budget_key(address: str) -> str:
+    """Name the budget of a client address.
+
+    Args:
+        address: IP text, or any other name of a peer.
+
+    Returns:
+        The IPv4 address, the /64 network of an IPv6 address, else the text.
+    """
+    # A zone id names an interface, not another client.
+    try:
+        parsed = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return address
+    # IPv4 addresses are scarce, so each one is a client of its own.
+    if isinstance(parsed, ipaddress.IPv4Address):
+        return address
+    # A dual stack socket hides IPv4 clients in one single /64.
+    if parsed.ipv4_mapped:
+        return str(parsed.ipv4_mapped)
+    # A host owns its whole /64 and can use any address in it.
+    return str(ipaddress.ip_network((parsed, IPV6_CLIENT_BITS), strict=False))
+
+
+def client_address(peer: str, headers: Headers, trusted: tuple) -> str:
     """Find the client behind trusted proxies.
 
     Args:
         peer: Address of the direct connection.
-        headers: Lower-case request headers.
+        headers: Request headers.
         trusted: Networks of trusted proxies.
 
     Returns:
-        The last forwarded address that is not a proxy, else the peer.
+        Budget key of the last forwarded address that is not a proxy, else of
+        the peer.
     """
     if not _is_trusted(peer, trusted):
-        return peer
-    forwarded = headers.get("x-forwarded-for", "")
+        return budget_key(peer)
+    # All lines count: a proxy may add its own instead of extending the first.
+    forwarded = ",".join(headers.getlist("x-forwarded-for"))
     # Read from the right: entries further left can be forged by the client.
     for address in reversed([part.strip() for part in forwarded.split(",")]):
         if address and not _is_trusted(address, trusted):
-            return address
-    return peer
+            return budget_key(address)
+    return budget_key(peer)
 
 
 def request_host(peer: str, headers: Mapping[str, str], trusted: tuple) -> str:
@@ -93,6 +127,65 @@ def request_host(peer: str, headers: Mapping[str, str], trusted: tuple) -> str:
         host = headers.get("x-forwarded-host", host).split(",")[0].strip()
     # Host names compare without regard to case.
     return host.lower()
+
+
+def claimed_hosts(peer: str, headers: Headers, trusted: tuple) -> list[str]:
+    """Collect every host name a request carries.
+
+    Args:
+        peer: Address of the direct connection.
+        headers: Request headers.
+        trusted: Networks of trusted proxies.
+
+    Returns:
+        All Host values and, from a trusted proxy, all forwarded ones.
+    """
+    hosts = headers.getlist("host")
+    if _is_trusted(peer, trusted):
+        # A browser can set this header too, so it never replaces the Host check.
+        for line in headers.getlist("x-forwarded-host"):
+            hosts += [part.strip() for part in line.split(",")]
+    return hosts
+
+
+def is_known_host(host: str, allowed_hosts: tuple[str, ...]) -> bool:
+    """Tell whether a page under this name may talk to the server.
+
+    A foreign name that is pointed at this server (DNS rebinding) must fail.
+
+    Args:
+        host: Host header value, with or without port.
+        allowed_hosts: Lower-case names and "*.domain" patterns of the operator.
+
+    Returns:
+        True for addresses, local names and listed names.
+    """
+    # A header that is not "name[:port]" comes from no browser.
+    match = HOST_HEADER.fullmatch(host)
+    if not match:
+        return False
+    # Brackets, case and a final dot do not change the name.
+    name = match[1].strip("[]").rstrip(".").lower()
+    # Public DNS cannot redirect a name without a dot or an mDNS name.
+    if "." not in name or name.endswith(LOCAL_SUFFIXES):
+        return True
+    # Rebinding needs a name, so an address is safe.
+    if _is_address(name):
+        return True
+    return any(
+        name == entry or (entry.startswith("*.") and name.endswith(entry[1:]))
+        for entry in allowed_hosts
+    )
+
+
+def _is_address(name: str) -> bool:
+    """Tell whether a host is an IP literal. Args: name. Returns: bool."""
+    # The parser of the standard library knows both address families.
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
 
 
 def is_cross_site(
@@ -121,7 +214,11 @@ def is_cross_site(
     # Without it (old browser, command line) the origin decides, when present.
     if not origin:
         return False
-    return urlsplit(origin).netloc != host
+    try:
+        return urlsplit(origin).netloc != host
+    except ValueError:
+        # An origin no parser accepts is not this server's.
+        return True
 
 
 class RateLimiter:
@@ -153,14 +250,14 @@ class RateLimiter:
         """
         now = time.monotonic() if now is None else now
         with self.lock:
-            tokens, stamp = self.buckets.get(client, (self.capacity, now))
+            tokens, stamp = self.buckets.pop(client, (self.capacity, now))
             tokens = min(self.capacity, tokens + (now - stamp) * self.rate)
+            # A full table forgets whoever was not seen for the longest time.
+            if len(self.buckets) >= MAX_CLIENTS:
+                del self.buckets[next(iter(self.buckets))]
             if tokens < 1:
                 # An empty bucket keeps refilling from now on.
                 self.buckets[client] = (tokens, now)
                 return math.ceil((1 - tokens) / self.rate)
-            # A full table is emptied; that only forgives, it never blocks.
-            if len(self.buckets) >= MAX_CLIENTS and client not in self.buckets:
-                self.buckets.clear()
             self.buckets[client] = (tokens - 1, now)
         return 0

@@ -6,16 +6,20 @@ No part of a path ever comes from the user.
 from __future__ import annotations
 
 import json  # small state files
+import logging  # failed writes
 import os  # atomic replace and timestamps
 import re  # id format
 import secrets  # unguessable ids
 import shutil  # remove folders
 import time  # ages
+from contextlib import suppress  # folders of another owner
 from pathlib import Path  # folders
 
 from relief_anything.web.errors import ApiError  # unknown ids
 
+LOG = logging.getLogger("relief_anything")  # server log
 AREAS = ("uploads", "jobs")  # sub folders of the data folder
+FOLDER_MODE = 0o700  # only the account of the server gets in
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{22}")  # token_urlsafe(16)
 
 
@@ -32,6 +36,31 @@ def write_json(path: Path, content: dict) -> None:
     draft = path.with_suffix(".tmp")
     draft.write_text(json.dumps(content), encoding="utf-8")
     os.replace(draft, path)
+
+
+def save_state(path: Path, content: dict, item_id: str) -> bool:
+    """Write a state file if its folder still exists, and never fail the caller.
+
+    A full or broken disk must not end a queue thread.
+
+    Args:
+        path: State file inside the folder of an upload or job.
+        content: JSON-serialisable record.
+        item_id: Id that names the record in the log.
+
+    Returns:
+        False when the record could not be written.
+    """
+    try:
+        # A removed upload or job needs no record.
+        if path.parent.is_dir():
+            write_json(path, content)
+    except Exception as error:  # the queues keep the record in memory instead
+        # Only the reason: the message of an OSError carries the whole path.
+        reason = getattr(error, "strerror", None) or type(error).__name__
+        LOG.error("state of %s not written: %s", item_id, reason)
+        return False
+    return True
 
 
 def read_json(path: Path) -> dict | None:
@@ -84,7 +113,10 @@ class Storage:
         self.root = root.resolve()
         for area in AREAS:
             folder = self.root / area
-            folder.mkdir(parents=True, exist_ok=True)
+            folder.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
+            # Also closes folders of earlier versions; another owner's stay.
+            with suppress(OSError):
+                folder.chmod(FOLDER_MODE)
             # A volume of another user would only fail at the first upload.
             if not os.access(folder, os.W_OK):
                 raise PermissionError(f"data folder is not writable: {folder}")
@@ -100,7 +132,8 @@ class Storage:
         """
         item_id = secrets.token_urlsafe(16)
         folder = self.root / area / item_id
-        folder.mkdir()
+        # Other accounts of the machine see neither ids nor files.
+        folder.mkdir(mode=FOLDER_MODE)
         # The id is all a client ever learns.
         return item_id, folder
 
@@ -161,6 +194,7 @@ class Storage:
         max_bytes: int,
         protected: set[Path],
         now: float | None = None,
+        min_age_s: float = 0,
     ) -> int:
         """Delete expired folders, then the oldest ones while too much is stored.
 
@@ -169,6 +203,7 @@ class Storage:
             max_bytes: Size limit of the data folder.
             protected: Folders of queued or running jobs.
             now: Current time, default the clock.
+            min_age_s: Younger folders are not removed to save space.
 
         Returns:
             Number of removed folders.
@@ -189,7 +224,9 @@ class Storage:
         removed = 0
         # Oldest first, so the size limit evicts what was used longest ago.
         for modified, folder in sorted(entries):
-            if now - modified <= max_age_s and total <= max_bytes:
+            age = now - modified
+            # Somebody may still want to fetch a young result.
+            if age <= max_age_s and (total <= max_bytes or age < min_age_s):
                 break
             total -= folder_size(folder)
             # Its bytes no longer count.

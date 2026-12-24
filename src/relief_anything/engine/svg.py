@@ -8,12 +8,12 @@ import gzip  # .svgz uploads
 import io  # bounded decompression
 import re  # lengths with units
 import xml.etree.ElementTree as ElementTree  # sanitising pass
-from xml.parsers import expat  # entity declarations are refused early
 
 import resvg_py  # renderer
 
 from relief_anything.contracts import ReliefError  # expected failures
 from relief_anything.engine import settings  # limits
+from relief_anything.svg_scan import SvgRefused, scan_svg  # bounds before the tree
 
 SVG_NAMESPACE = "http://www.w3.org/2000/svg"  # default namespace
 XLINK_NAMESPACE = "http://www.w3.org/1999/xlink"  # old href attribute
@@ -21,7 +21,15 @@ XLINK_NAMESPACE = "http://www.w3.org/1999/xlink"  # old href attribute
 SAFE_DATA_URI = re.compile(r"^data:image/(png|jpe?g|gif|webp)[;,]", re.I)
 # CSS may only point at elements of the same document.
 FOREIGN_CSS_URL = re.compile(r"url\(\s*['\"]?(?!#)[^)]*\)", re.I)
-LENGTH = re.compile(r"^\s*([0-9.eE+-]+)\s*(px|pt|pc|mm|cm|in)?\s*$")
+# The unit keeps its own blanks, so a long blank run cannot backtrack.
+LENGTH = re.compile(r"^\s*([0-9.eE+-]+)\s*+(?:(px|pt|pc|mm|cm|in)\s*+)?$")
+# Reasons of the scanner that mean "too large"; all others are unreadable files.
+SIZE_REFUSALS = ("too_many_elements", "too_many_pixels")
+# Filter values beyond these cost much time and change nothing one can see.
+MAX_OCTAVES = 8  # the eighth octave is already below one colour step
+# Bounds of a filter region relative to the object, far beyond any wide glow.
+REGION_BOUNDS = {"x": (-5.0, 5.0), "y": (-5.0, 5.0),
+                 "width": (0.0, 11.0), "height": (0.0, 11.0)}
 UNIT_PX = {None: 1.0, "px": 1.0, "pt": 4 / 3, "pc": 16.0, "mm": 96 / 25.4,
            "cm": 96 / 2.54, "in": 96.0}  # CSS pixels per unit
 
@@ -57,25 +65,35 @@ def _unpack(data: bytes) -> bytes:
     return plain  # the caller checks the length
 
 
-def _refuse_entities(data: bytes) -> None:
-    """Reject documents that declare XML entities (expansion attacks).
+def _refuse_hostile(data: bytes) -> None:
+    """Reject DTD subsets, endless trees and huge embedded pictures.
 
     Args:
         data: Plain SVG bytes.
 
     Returns:
-        None; raises ReliefError on entity declarations or bad XML.
+        None; raises ReliefError.
     """
-    def refuse(*_args) -> None:
-        """Stop parsing. Args: _args declaration. Returns: nothing."""
-        raise ReliefError("image_unreadable", "SVG with XML entities")
+    try:  # one streaming pass without building a tree
+        scan_svg(data, settings.MAX_INPUT_PIXELS)
+    except SvgRefused as refusal:
+        too_large = refusal.reason in SIZE_REFUSALS
+        code = "image_too_large" if too_large else "image_unreadable"
+        raise ReliefError(code, f"SVG refused: {refusal.reason}") from None
 
-    parser = expat.ParserCreate()  # tiny pre-check pass
-    parser.EntityDeclHandler = refuse  # called for every <!ENTITY>
-    try:  # malformed XML ends here as well
-        parser.Parse(data, True)
-    except expat.ExpatError as error:  # not XML at all
-        raise ReliefError("image_unreadable", "broken SVG") from error
+
+def _drop_foreign_urls(css: str) -> str:
+    """Replace every ``url()`` that leaves the document.
+
+    Args:
+        css: Attribute value or style sheet.
+
+    Returns:
+        The text with "none" in their place.
+    """
+    # Only text up to the last ")" can match; an open rest would be rescanned.
+    end = css.rfind(")") + 1
+    return FOREIGN_CSS_URL.sub("none", css[:end]) + css[end:]
 
 
 def _strip_external(root: ElementTree.Element) -> None:
@@ -98,10 +116,48 @@ def _strip_external(root: ElementTree.Element) -> None:
             elif local == "base":  # xml:base would rebase references
                 del element.attrib[name]
             elif "url(" in value.lower():  # paint, filter, style
-                element.attrib[name] = FOREIGN_CSS_URL.sub("none", value)
+                element.attrib[name] = _drop_foreign_urls(value)
         if element.tag.endswith("style") and element.text:  # CSS block
             sheet = re.sub(r"@import[^;]*;?", "", element.text)  # no imports
-            element.text = FOREIGN_CSS_URL.sub("none", sheet)
+            element.text = _drop_foreign_urls(sheet)
+
+
+def _number(text: str) -> float | None:
+    """Read a number or percentage. Args: text. Returns: fraction or None."""
+    share = text.strip()
+    scale = 0.01 if share.endswith("%") else 1.0
+    try:
+        return float(share.removesuffix("%")) * scale
+    except ValueError:  # the renderer ignores it, too
+        return None
+
+
+def _cheapen_filters(root: ElementTree.Element) -> None:
+    """Cut filter values that would keep the renderer busy for minutes.
+
+    Args:
+        root: Parsed SVG root, changed in place.
+
+    Returns:
+        None.
+    """
+    for element in root.iter():  # the whole tree
+        local = element.tag.rsplit("}", 1)[-1]  # without namespace
+        if local == "feTurbulence":
+            octaves = _number(element.get("numOctaves", ""))
+            if octaves is not None and octaves > MAX_OCTAVES:
+                element.set("numOctaves", str(MAX_OCTAVES))
+        # Other units are coordinates, which the renderer clips to the canvas.
+        if local != "filter" or element.get("filterUnits") == "userSpaceOnUse":
+            continue
+        # A referenced filter may hand down other units, so it is left alone.
+        if any(name.rsplit("}", 1)[-1] == "href" for name in element.attrib):
+            continue
+        # Shares of the object's box; values inside the bounds stay as written.
+        for name, (lowest, highest) in REGION_BOUNDS.items():
+            value = _number(element.get(name, ""))
+            if value is not None and not lowest <= value <= highest:
+                element.set(name, str(min(max(value, lowest), highest)))
 
 
 def _length_px(text: str | None) -> float | None:
@@ -173,11 +229,12 @@ def sanitise_svg(data: bytes) -> str:
         raise ReliefError("image_unreadable", "broken svgz") from error
     if len(plain) > settings.MAX_SVG_BYTES:  # also after unpacking
         raise ReliefError("image_too_large", "SVG file too large")
-    _refuse_entities(plain)  # before the tree is built
-    root = ElementTree.fromstring(plain)  # noqa: S314 - entities refused
+    _refuse_hostile(plain)  # before the tree is built
+    root = ElementTree.fromstring(plain)  # noqa: S314 - no DTD subset, bounded
     if root.tag.rsplit("}", 1)[-1] != "svg":  # some other XML
         raise ReliefError("image_unreadable", "no SVG root element")
     _strip_external(root)  # cut every outside link
+    _cheapen_filters(root)  # no endless renders
     _size_to_raster(root)  # fixed raster resolution
     ElementTree.register_namespace("", SVG_NAMESPACE)  # keep it readable
     ElementTree.register_namespace("xlink", XLINK_NAMESPACE)

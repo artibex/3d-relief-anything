@@ -18,7 +18,7 @@ from relief_anything.web import resources  # core count
 from relief_anything.web.errors import ApiError
 from relief_anything.web.processes import Limits, run_isolated
 from relief_anything.web.settings import Settings
-from relief_anything.web.storage import Storage, read_json, write_json
+from relief_anything.web.storage import Storage, read_json, save_state
 
 # The function a job process runs.
 from relief_anything.web.tasks import build_task
@@ -72,10 +72,10 @@ class Job:
         """Write the state file when the folder still exists.
 
         Returns:
-            Nothing.
+            Nothing; a failed write is logged and the record stays in memory.
         """
-        if self.folder and self.folder.is_dir():
-            write_json(self.folder / STATE_FILE, self.record())
+        if self.folder:
+            save_state(self.folder / STATE_FILE, self.record(), self.job_id)
 
 
 class JobManager:
@@ -101,6 +101,7 @@ class JobManager:
         self.changed = threading.Condition()  # guards jobs and queue
         self.stopping = False
         self.running = 0
+        self.preparing = 0  # places reserved by submits that still copy
         self.threads: list[threading.Thread] = []
 
     def start(self) -> None:
@@ -148,7 +149,8 @@ class JobManager:
         """
         with self.changed:
             idle = max(0, self.settings.parallel_builds - self.running)
-            if len(self.queue) >= self.settings.queue_length + idle:
+            taken = len(self.queue) + self.preparing
+            if taken >= self.settings.queue_length + idle:
                 # The client may try again shortly.
                 raise ApiError("queue_full", retry_after=30)
 
@@ -173,11 +175,56 @@ class JobManager:
         Raises:
             ApiError: queue_full.
         """
-        self.check_capacity()
+        # Checking and reserving in one step keeps the bound under concurrency.
+        with self.changed:
+            self.check_capacity()
+            self.preparing += 1
+        # The copy runs outside the lock, so polling is never held up.
+        try:
+            job = self._prepare(image_path, slug, request, notes)
+        except BaseException:
+            # Nothing was queued, so the place is free again.
+            with self.changed:
+                self.preparing -= 1
+            raise
+        # The place becomes an entry of the queue and one worker wakes.
+        with self.changed:
+            self.preparing -= 1
+            self.jobs[job.job_id] = job
+            self.queue.append(job)
+            # One sleeping worker is enough for one job.
+            self.changed.notify()
+        # Callers report the queued state.
+        return job
+
+    def _prepare(
+        self,
+        image_path: Path,
+        slug: str,
+        request: ReliefRequest,
+        notes: tuple[str, ...],
+    ) -> Job:
+        """Fill the folder of a new job.
+
+        Args:
+            image_path: Image of an upload.
+            slug: Harmless image name.
+            request: Choices of the user.
+            notes: Warnings known before the build.
+
+        Returns:
+            The job, not yet known to the queue.
+        """
         job_id, folder = self.storage.create("jobs")
         # The copy keeps the job independent of the upload's lifetime.
         own_image = folder / f"input{image_path.suffix}"
-        shutil.copyfile(image_path, own_image)
+        try:
+            shutil.copyfile(image_path, own_image)
+        except BaseException:
+            # A folder without a job would only wait for the cleanup.
+            self.storage.remove(folder)
+            raise
+        # Only fixed names are used, never the user's file name.
         job = Job(
             job_id,
             slug,
@@ -187,12 +234,6 @@ class JobManager:
             notes=notes,
         )
         job.save()
-        # Register and wake one worker.
-        with self.changed:
-            self.jobs[job_id] = job
-            self.queue.append(job)
-            self.changed.notify()
-        # Callers report the queued state.
         return job
 
     def get(self, job_id: str) -> Job:
@@ -306,23 +347,38 @@ class JobManager:
             Nothing.
         """
         while True:
-            with self.changed:
-                while not self.queue and not self.stopping:
-                    # Sleep until a job arrives or the server stops.
-                    self.changed.wait()
-                if self.stopping:
-                    return
-                job = self.queue.popleft()
-                # Counted here so the capacity check sees it at once.
-                job.state = "running"
-                self.running += 1
+            job = self._next_job()
+            if job is None:
+                return
             try:
                 self._build(job)
+            except Exception:  # the queue worker must survive every failure
+                LOG.exception("job %s failed unexpectedly", job.job_id)
+                job.state, job.error = "failed", "internal_error"
+                job.save()
             finally:
                 # Waiters for this job may continue.
                 with self.changed:
                     self.running -= 1
                 job.finished.set()
+
+    def _next_job(self) -> Job | None:
+        """Wait for work and mark the oldest job as running.
+
+        Returns:
+            The job, or None when the server stops.
+        """
+        with self.changed:
+            while not self.queue and not self.stopping:
+                # Sleep until a job arrives or the server stops.
+                self.changed.wait()
+            if self.stopping:
+                return None
+            job = self.queue.popleft()
+            # Counted here so the capacity check sees it at once.
+            job.state = "running"
+            self.running += 1
+        return job
 
     def _build(self, job: Job) -> None:
         """Run one job in its process tree and record the outcome.
@@ -375,12 +431,14 @@ class JobManager:
                 cancel=job.cancel_requested,
             )
         except ReliefError as error:
-            LOG.warning("job failed: %s", error)
+            # The step says how far the build came; no file names in the log.
+            step = job.step or "start"
+            LOG.warning("job %s failed at step %s: %s", job.job_id, step, error)
             job.state = "cancelled" if error.code == "cancelled" else "failed"
             # A wish of the user is not an error.
             job.error = "" if job.state == "cancelled" else error.code
         except Exception:  # the queue worker must survive every failure
-            LOG.exception("job failed unexpectedly")
+            LOG.exception("job %s failed unexpectedly", job.job_id)
             job.state, job.error = "failed", "internal_error"
         else:
             job.files = outcome["files"]

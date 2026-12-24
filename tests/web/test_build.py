@@ -9,7 +9,7 @@ import pytest  # fixtures and raises
 
 from relief_anything import build  # unit under test
 from relief_anything.contracts import ReliefError, ReliefRequest
-from relief_anything.web import processes, resources
+from relief_anything.web import processes, resources, worker_setup
 from relief_anything.web.settings import Settings
 
 from .conftest import FAKES, is_alive, recorded_pids, wait_until
@@ -214,7 +214,7 @@ def report_threads(report, name: str) -> str:
 
 def test_worker_thread_pools_are_capped():
     """Numeric libraries get exactly the share of cores."""
-    for name in processes.THREAD_VARIABLES:
+    for name in worker_setup.THREAD_VARIABLES:
         value = processes.run_isolated(
             report_threads, (name,), processes.Limits(), threads=3
         )
@@ -262,4 +262,4 @@ def test_settings_from_environment():
     ]
     # Scheme and host compare in lower case.
     assert settings.allowed_origins == ("https://example.org",)
-    assert is_alive(os.getpid()) and settings.workers == 0
+    assert settings.workers == 0

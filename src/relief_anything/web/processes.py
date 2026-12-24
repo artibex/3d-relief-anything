@@ -12,32 +12,34 @@ from __future__ import annotations
 
 import math  # "no deadline" value
 import multiprocessing  # spawn context and pipes
-import os  # process groups and environment
+import os  # process groups
 import pickle  # task payload, loaded after the thread limits are set
-import resource  # per-process memory and file limits
+import resource  # page size
 import signal  # forced kill
-import threading  # parent watchdog and cancel events
+import threading  # cancel events
 import time  # deadlines
 import traceback  # unexpected errors go to the server log
 from collections import defaultdict, deque  # process tree and task queue
 from collections.abc import Callable  # types of callbacks
 from contextlib import suppress  # processes that are already gone
-from dataclasses import dataclass  # task and limit records
+from dataclasses import dataclass  # task record
 from multiprocessing.connection import wait  # sleep until a worker speaks
+from typing import TYPE_CHECKING  # names used in annotations only
 
-# Environment variables that size the thread pools of OpenMP, BLAS and OpenCV.
-THREAD_VARIABLES = (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-    "OPENCV_FOR_THREADS_NUM",
+# What a worker does to itself, shared with the warm workers.
+from relief_anything.web.worker_setup import (
+    MEGABYTE,
+    Limits,
+    apply_limits,
+    watch_parent,
 )
-MEGABYTE = 1024 * 1024  # bytes per megabyte
+
+if TYPE_CHECKING:  # the module imports numpy
+    from relief_anything.contracts import ReliefError
+
 POLL_SECONDS = 0.1  # reaction time for cancel and time limit
 MEMORY_CHECK_SECONDS = 0.25  # reading /proc costs more than a poll
 EXIT_GRACE_SECONDS = 5.0  # time to leave after the result was sent
-PARENT_CHECK_SECONDS = 0.5  # how fast orphans notice their loss
 
 
 @dataclass(frozen=True)
@@ -47,16 +49,6 @@ class Task:
     target: Callable  # called as target(report, *args)
     args: tuple = ()
     threads: int = 1  # size of the numeric thread pools in the worker
-
-
-@dataclass(frozen=True)
-class Limits:
-    """Bounds of one supervised run; 0 means unlimited."""
-
-    timeout_s: float = 0
-    memory_mb: int = 0  # resident memory of all workers and their children
-    file_mb: int = 0  # largest file a worker may write
-    data_factor: int = 4  # kernel limit / memory_mb; threads reserve unused memory
 
 
 def process_tree(root_pid: int) -> list[int]:
@@ -100,66 +92,6 @@ def resident_mb(pids: list[int]) -> int:
             with open(f"/proc/{pid}/statm", "rb") as statm_file:
                 pages += int(statm_file.read().split()[1])
     return pages * resource.getpagesize() // MEGABYTE
-
-
-def watch_parent(parent_pid: int, own_group: bool) -> None:
-    """End this worker when the process that started it has gone.
-
-    Args:
-        parent_pid: Process id of the supervisor.
-        own_group: True when this worker leads a process group.
-
-    Returns:
-        Nothing; a daemon thread does the watching.
-    """
-
-    def watch() -> None:
-        """Wait for the parent to disappear and leave.
-
-        Returns:
-            Never; the process ends.
-        """
-        while os.getppid() == parent_pid:
-            time.sleep(PARENT_CHECK_SECONDS)
-        # A group leader takes its grandchildren with it.
-        if own_group:
-            os.killpg(0, signal.SIGKILL)
-        os._exit(1)
-
-    threading.Thread(target=watch, daemon=True).start()
-
-
-def apply_limits(limits: Limits, threads: int) -> None:
-    """Set resource limits and thread pool sizes of the current worker.
-
-    Args:
-        limits: Bounds of the run.
-        threads: Cores this worker may use.
-
-    Returns:
-        Nothing.
-    """
-    # Libraries read these when they are imported, which happens later.
-    for name in THREAD_VARIABLES:
-        os.environ[name] = str(threads)
-    # A crashed worker must not write a core dump into the data folder.
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    wanted = {
-        resource.RLIMIT_DATA: limits.memory_mb * limits.data_factor,
-        resource.RLIMIT_FSIZE: limits.file_mb,
-    }
-    for kind, megabytes in wanted.items():
-        if not megabytes:
-            continue
-        hard = resource.getrlimit(kind)[1]
-        # Limits are given in bytes.
-        bytes_wanted = megabytes * MEGABYTE
-        # A lower hard limit of the host wins over the setting.
-        if hard != resource.RLIM_INFINITY:
-            bytes_wanted = min(bytes_wanted, hard)
-        resource.setrlimit(kind, (bytes_wanted, hard))
-    # An oversized file then raises OSError instead of killing the process.
-    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
 
 
 def run_task(payload: bytes, report: Callable) -> tuple:
@@ -223,6 +155,31 @@ def _worker_main(connection, parent_pid, own_group, limits, threads, payload) ->
 
     connection.send(run_task(payload, report))
     connection.close()
+
+
+def death_of(process) -> ReliefError:
+    """Name why a worker ended without answering.
+
+    Args:
+        process: The dead or dying worker process.
+
+    Returns:
+        memory_limit or worker_crashed, with the signal or exit code as detail.
+    """
+    from relief_anything.contracts import ReliefError  # imports numpy
+
+    process.join(EXIT_GRACE_SECONDS)
+    status = process.exitcode
+    # Only the kernel's out-of-memory killer sends SIGKILL on its own.
+    code = "memory_limit" if status == -signal.SIGKILL else "worker_crashed"
+    # Still alive means that only the pipe broke.
+    if status is None:
+        return ReliefError(code, "pipe closed, process still running")
+    if status >= 0:
+        return ReliefError(code, f"exit code {status}")
+    # Real-time signals have a number but no name.
+    name = next((item.name for item in signal.Signals if item == -status), -status)
+    return ReliefError(code, f"signal {name}")
 
 
 def kill_process(process, own_group: bool) -> None:
@@ -300,17 +257,13 @@ class _Worker:
             return True
         return not self.process.is_alive() and not self.connection.poll()
 
-    def death_code(self) -> str:
-        """Name the reason of an unexpected end.
+    def death_error(self) -> ReliefError:
+        """Describe an unexpected end.
 
         Returns:
-            Error code for the user interface.
+            Failure with the code for the user and the exit status for the log.
         """
-        self.process.join(EXIT_GRACE_SECONDS)
-        # Only the kernel's out-of-memory killer sends SIGKILL on its own.
-        if self.process.exitcode == -signal.SIGKILL:
-            return "memory_limit"
-        return "worker_crashed"
+        return death_of(self.process)
 
     def kill(self) -> None:
         """End the worker and everything it started.
@@ -363,7 +316,7 @@ def _collect(
                 raise ReliefError(message[1], message[2])
         # A worker that vanished without a result has crashed.
         if index in running and worker.has_died():
-            raise ReliefError(worker.death_code())
+            raise worker.death_error()
 
 
 def _exceeded_limit(

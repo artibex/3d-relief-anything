@@ -151,17 +151,22 @@ def _register_errors(app: FastAPI) -> None:
         return error_response(code, error.status_code, field, error.headers)
 
     @app.exception_handler(ReliefError)
-    async def on_relief_error(_request: Request, error: ReliefError):
+    async def on_relief_error(request: Request, error: ReliefError):
         """Answer expected failures of engine, export and workers.
 
         Args:
-            _request: Current request.
+            request: Current request.
             error: The exception; its detail only goes to the log.
 
         Returns:
             JSON error.
         """
-        LOG.warning("request refused: %s", error)
+        # The route name and the id; a path could carry a file name.
+        step = getattr(request.scope.get("endpoint"), "__name__", "-")
+        ids = request.path_params
+        # Uploading has no id yet, so a dash stands in for it.
+        item_id = ids.get("upload_id") or ids.get("job_id") or "-"
+        LOG.warning("request refused in %s of %s: %s", step, item_id, error)
         return error_response(error.code)
 
     @app.exception_handler(RequestValidationError)
