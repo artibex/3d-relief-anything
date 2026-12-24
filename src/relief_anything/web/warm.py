@@ -198,7 +198,8 @@ class _Ticket:
 class PreviewPool:
     """Analysis and previews: warm workers, few at a time, few waiting.
 
-    One client gets at most half of the places and leaves one worker to others.
+    One client gets half of the places and all workers but one, at least one: with
+    the default of 2 one call per client runs at a time, with 1 it can use that one.
     """
 
     def __init__(self, settings: Settings) -> None:
@@ -212,7 +213,7 @@ class PreviewPool:
         """
         parallel = settings.parallel_previews
         self.capacity = parallel + settings.preview_queue
-        # Shares of one client, so a slow drawing cannot stall everybody.
+        # Shares of one client; a single worker cannot be shared this way.
         self.client_places = max(1, self.capacity // 2)
         self.client_workers = max(1, parallel - 1)
         # Turn of each client with calls, and how many calls want it.

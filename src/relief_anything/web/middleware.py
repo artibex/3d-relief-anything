@@ -20,6 +20,7 @@ from relief_anything.web.log import LOG
 
 CLIENT_SCOPE_KEY = "relief.client"  # where the routes find the budget key
 LOGGED_HOST_LENGTH = 100  # enough to recognise a host name
+HOST_LINES_PER_MINUTE = 6  # refused names in the log, so nobody can flood it
 UPLOAD_RETRY_SECONDS = 5  # advice when every upload slot is taken
 JSON_BODY_LIMIT = 64 * 1024  # largest settings body
 FORM_OVERHEAD = 64 * 1024  # multipart framing around the image
@@ -51,6 +52,8 @@ class GuardMiddleware:
         self.allowed_hosts = (*settings.allowed_hosts, *filter(None, origin_hosts))
         self.changes = security.RateLimiter(settings.rate_per_minute)
         self.slots = bodies.UploadSlots()  # uploads in progress
+        # One budget for all refused names, whoever sends them.
+        self.host_lines = security.RateLimiter(HOST_LINES_PER_MINUTE)
         # Separate budgets for changes, live previews and status polls.
         self.live = security.RateLimiter(settings.rate_per_minute * LIVE_FACTOR)
         self.reads = security.RateLimiter(settings.rate_per_minute * READ_FACTOR)
@@ -161,14 +164,28 @@ class GuardMiddleware:
         trusted = self.settings.trusted_proxies
         for host in security.claimed_hosts(peer, headers, trusted):
             if not security.is_known_host(host, self.allowed_hosts):
-                # Cut and quoted: the name is whatever the client sent.
-                LOG.warning(
-                    "refused unknown host %r; see %s",
-                    host[:LOGGED_HOST_LENGTH],
-                    security.HOSTS_SETTING,
-                )
+                self._log_refused_host(host)
                 return error_response("unknown_host", field=security.HOSTS_SETTING)
         return None
+
+    def _log_refused_host(self, host: str) -> None:
+        """Tell the operator about a refused name, a few times a minute.
+
+        Args:
+            host: Name the client sent.
+
+        Returns:
+            Nothing.
+        """
+        # A request costs nothing, so each one must not cost a line of the log.
+        if self.host_lines.retry_after("refused hosts"):
+            return
+        # Cut and quoted: the name is whatever the client sent.
+        LOG.warning(
+            "refused unknown host %r; see %s",
+            host[:LOGGED_HOST_LENGTH],
+            security.HOSTS_SETTING,
+        )
 
     def _route(self, scope) -> RedirectResponse | None:
         """Remove the sub path from the request path.

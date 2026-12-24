@@ -11,6 +11,7 @@ from relief_anything.runtime.settings import Settings
 # The guard and the application that carries it.
 from relief_anything.web import security
 from relief_anything.web.app import create_app
+from relief_anything.web.middleware import HOST_LINES_PER_MINUTE
 
 from .conftest import FAKES
 
@@ -179,6 +180,20 @@ def test_a_failing_check_still_answers_with_the_headers(tmp_path, monkeypatch):
     # Same shape and headers as a failing route.
     assert response.json() == {"error": {"code": "internal_error"}}
     assert response.headers["x-frame-options"] == "DENY"
+
+
+def test_refused_names_cannot_flood_the_log(tmp_path, monkeypatch, caplog):
+    """Many refused requests give a few lines, and new ones a minute later."""
+    clock = [1000.0]  # simulated seconds
+    monkeypatch.setattr(security.time, "monotonic", lambda: clock[0])
+    client = client_of(tmp_path)
+    for _ in range(50):
+        assert answer(client, "evil.example").status_code == 421
+    assert len(caplog.records) == HOST_LINES_PER_MINUTE
+    # The operator still learns the name of a later attempt.
+    clock[0] += 60
+    answer(client, "relief.example.org")
+    assert "'relief.example.org'" in caplog.records[-1].getMessage()
 
 
 def test_a_foreign_name_is_not_redirected(tmp_path):
