@@ -26,9 +26,11 @@ def run_with_curl(folder: Path, stub: str) -> subprocess.CompletedProcess:
     member.write_text("#!/bin/sh\necho foreign\n")
     with tarfile.open(folder / "foreign.tar.gz", "w:gz") as archive:
         archive.add(member, arcname="actionlint")
+    # The replaced download program.
     curl = folder / "curl"
     curl.write_text(stub)
     curl.chmod(0o755)
+    # The stubs win over the real curl, the cache starts empty.
     environment = {
         **os.environ,
         "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}",
