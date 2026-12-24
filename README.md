@@ -168,6 +168,7 @@ Environment variables; with compose put them into a `.env` file next to
 | `RELIEF_RATE_PER_MINUTE` | `90` | changing requests per client; live previews eight times, reading ten times as many |
 | `RELIEF_TRUSTED_PROXIES` | empty | addresses or networks whose `X-Forwarded-*` headers count |
 | `RELIEF_ALLOWED_ORIGINS` | empty | extra origins that may send changing requests |
+| `RELIEF_ALLOWED_HOSTS` | empty | public host names of the server, comma separated (`relief.example.org`, `*.example.org`); IP addresses, `localhost`, `*.localhost`, `*.local`, names without a dot and the hosts of `RELIEF_ALLOWED_ORIGINS` always work, every other name gets `unknown_host` |
 | `RELIEF_PHOTO_AI_MODEL` | empty (photo AI image: `/opt/relief/models/birefnet-lite.onnx`) | model file of the photo AI; empty = off |
 | `RELIEF_PHOTO_AI_MEMORY_MB` | `7500` | free memory a cut-out needs; refused below that |
 | `RELIEF_PHOTO_AI_TIMEOUT_S` | `300` | longest cut-out |

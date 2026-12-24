@@ -7,12 +7,19 @@ from __future__ import annotations
 
 import ipaddress  # trusted proxy networks
 import math  # whole retry seconds
+import re  # parts of the Host header
 import threading  # limiter state
 import time  # token refill
 from collections.abc import Mapping  # request headers
 from urllib.parse import urlsplit  # origin host
 
+from starlette.datastructures import Headers  # repeated header lines
+
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})  # cannot change anything
+# Name or "[address]", with an optional port; nothing in it can backtrack.
+HOST_HEADER = re.compile(r"(\[[^\[\]]*\]|[^:\[\]]*)(?::\d*)?")
+LOCAL_SUFFIXES = (".localhost", ".local")  # no public DNS answers for these
+HOSTS_SETTING = "RELIEF_ALLOWED_HOSTS"  # named in the refusal
 MAX_CLIENTS = 4096  # limiter memory stays bounded
 CONTENT_POLICY = "; ".join(
     (
@@ -93,6 +100,65 @@ def request_host(peer: str, headers: Mapping[str, str], trusted: tuple) -> str:
         host = headers.get("x-forwarded-host", host).split(",")[0].strip()
     # Host names compare without regard to case.
     return host.lower()
+
+
+def claimed_hosts(peer: str, headers: Headers, trusted: tuple) -> list[str]:
+    """Collect every host name a request carries.
+
+    Args:
+        peer: Address of the direct connection.
+        headers: Request headers.
+        trusted: Networks of trusted proxies.
+
+    Returns:
+        All Host values and, from a trusted proxy, all forwarded ones.
+    """
+    hosts = headers.getlist("host")
+    if _is_trusted(peer, trusted):
+        # A browser can set this header too, so it never replaces the Host check.
+        for line in headers.getlist("x-forwarded-host"):
+            hosts += [part.strip() for part in line.split(",")]
+    return hosts
+
+
+def is_known_host(host: str, allowed_hosts: tuple[str, ...]) -> bool:
+    """Tell whether a page under this name may talk to the server.
+
+    A foreign name that is pointed at this server (DNS rebinding) must fail.
+
+    Args:
+        host: Host header value, with or without port.
+        allowed_hosts: Lower-case names and "*.domain" patterns of the operator.
+
+    Returns:
+        True for addresses, local names and listed names.
+    """
+    # A header that is not "name[:port]" comes from no browser.
+    match = HOST_HEADER.fullmatch(host)
+    if not match:
+        return False
+    # Brackets, case and a final dot do not change the name.
+    name = match[1].strip("[]").rstrip(".").lower()
+    # Public DNS cannot redirect a name without a dot or an mDNS name.
+    if "." not in name or name.endswith(LOCAL_SUFFIXES):
+        return True
+    # Rebinding needs a name, so an address is safe.
+    if _is_address(name):
+        return True
+    return any(
+        name == entry or (entry.startswith("*.") and name.endswith(entry[1:]))
+        for entry in allowed_hosts
+    )
+
+
+def _is_address(name: str) -> bool:
+    """Tell whether a host is an IP literal. Args: name. Returns: bool."""
+    # The parser of the standard library knows both address families.
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
 
 
 def is_cross_site(

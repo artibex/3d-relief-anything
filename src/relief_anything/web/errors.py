@@ -12,6 +12,7 @@ from starlette.responses import JSONResponse  # answer format
 STATUS_BY_CODE = {
     "not_found": 404,
     "forbidden_origin": 403,
+    "unknown_host": 421,  # a name this server was not told about
     "job_not_finished": 409,
     "superseded": 409,  # a newer preview request replaced this one
     "subject_not_ready": 409,  # the cut-out must be requested first

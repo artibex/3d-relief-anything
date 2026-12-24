@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ipaddress  # trusted proxy networks
 import os  # environment variables
+import re  # host entries
 from collections.abc import Mapping  # type of the environment
 from dataclasses import dataclass, fields  # the settings record
 from pathlib import Path  # data folder
@@ -14,6 +15,8 @@ from pathlib import Path  # data folder
 PREFIX = "RELIEF_"  # common prefix of all variables
 # Fields that may be 0 because 0 has a meaning of its own.
 ZERO_ALLOWED = {"workers", "queue_length", "preview_queue"}
+# Entries of RELIEF_ALLOWED_HOSTS: a name, or "*." and a domain.
+HOST_PATTERN = re.compile(r"(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*")
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,7 @@ class Settings:
     rate_per_minute: int = 90  # changing requests per client
     trusted_proxies: tuple = ()  # networks whose X-Forwarded-* count
     allowed_origins: tuple[str, ...] = ()  # extra origins for changing requests
+    allowed_hosts: tuple[str, ...] = ()  # public names of the server
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
@@ -71,6 +75,27 @@ class Settings:
                 values[item.name] = _parse(name, item.name, raw, item.default)
         # Unset fields keep their defaults.
         return cls(**values)
+
+
+def _host_pattern(variable: str, item: str) -> str:
+    """Check one entry of the host list.
+
+    Args:
+        variable: Full variable name for the message.
+        item: "name" or "*.domain".
+
+    Returns:
+        The entry in lower case without a final dot.
+
+    Raises:
+        ValueError: The entry has a scheme, a port or other characters.
+    """
+    pattern = item.lower().rstrip(".")
+    # A URL or a port would never match and lock the operator out silently.
+    if not HOST_PATTERN.fullmatch(pattern):
+        problem = "host names without scheme and port"
+        raise ValueError(f"{variable}: {problem}, not {item!r}")
+    return pattern
 
 
 def _parse(variable: str, field_name: str, raw: str, default: object) -> object:
@@ -101,6 +126,9 @@ def _parse(variable: str, field_name: str, raw: str, default: object) -> object:
         # Proxy entries are parsed now so that typos fail at start.
         if field_name == "trusted_proxies":
             return tuple(ipaddress.ip_network(item, strict=False) for item in items)
+        # Host entries are checked for the same reason.
+        if field_name == "allowed_hosts":
+            return tuple(_host_pattern(variable, item) for item in items)
         return tuple(item.rstrip("/").lower() for item in items)
     if field_name == "root_path":
         # Stored as "/prefix" without a trailing slash, "" for none.

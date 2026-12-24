@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging  # unexpected errors
 import re  # routes with their own budget
+from urllib.parse import urlsplit  # hosts of allowed origins
 
 from starlette.datastructures import Headers, MutableHeaders  # header access
 from starlette.responses import RedirectResponse  # trailing slash
@@ -15,6 +16,7 @@ from relief_anything.web.errors import ApiError, error_response
 from relief_anything.web.settings import Settings
 
 LOG = logging.getLogger("relief_anything")  # server log
+LOGGED_HOST_LENGTH = 100  # enough to recognise a host name
 MEGABYTE = 1024 * 1024  # bytes per megabyte
 JSON_BODY_LIMIT = 64 * 1024  # largest settings body
 FORM_OVERHEAD = 64 * 1024  # multipart framing around the image
@@ -40,6 +42,10 @@ class GuardMiddleware:
         """
         self.app = app
         self.settings = settings
+        # An origin the operator allows names a host of this server, too.
+        origins = settings.allowed_origins
+        origin_hosts = (urlsplit(origin).hostname for origin in origins)
+        self.allowed_hosts = (*settings.allowed_hosts, *filter(None, origin_hosts))
         self.changes = security.RateLimiter(settings.rate_per_minute)
         # Separate budgets for changes, live previews and status polls.
         self.live = security.RateLimiter(settings.rate_per_minute * LIVE_FACTOR)
@@ -83,7 +89,10 @@ class GuardMiddleware:
                 headers["cache-control"] = "no-store" if is_api else "no-cache"
             await send(message)
 
-        refusal = self._route(scope) or self._refusal(scope)
+        # The host comes first: a foreign name gets no redirect and no page.
+        refusal = (
+            self._unknown_host(scope) or self._route(scope) or self._refusal(scope)
+        )
         # Redirects and refusals never reach the application.
         if refusal:
             await refusal(scope, receive, send_guarded)
@@ -95,6 +104,29 @@ class GuardMiddleware:
             if started:
                 raise
             await error_response("internal_error")(scope, receive, send_guarded)
+
+    def _unknown_host(self, scope):
+        """Refuse a request under a name this server does not know.
+
+        Args:
+            scope: Connection data.
+
+        Returns:
+            421 response that names the setting, or None to continue.
+        """
+        peer = (scope.get("client") or ("unknown", 0))[0]
+        headers = Headers(scope=scope)
+        trusted = self.settings.trusted_proxies
+        for host in security.claimed_hosts(peer, headers, trusted):
+            if not security.is_known_host(host, self.allowed_hosts):
+                # Cut and quoted: the name is whatever the client sent.
+                LOG.warning(
+                    "refused unknown host %r; see %s",
+                    host[:LOGGED_HOST_LENGTH],
+                    security.HOSTS_SETTING,
+                )
+                return error_response("unknown_host", field=security.HOSTS_SETTING)
+        return None
 
     def _route(self, scope) -> RedirectResponse | None:
         """Remove the sub path from the request path.

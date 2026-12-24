@@ -87,6 +87,15 @@ kind for one upload only the newest is computed; the others are answered with
 `superseded`. These three routes have their own rate limit, eight times
 `RELIEF_RATE_PER_MINUTE`, so that sliders do not run into it.
 
+## Host names
+
+Every request is answered only under a known host name, which stops DNS
+rebinding. IP addresses, `localhost`, `*.localhost`, `*.local` and names without
+a dot always work; other names need `RELIEF_ALLOWED_HOSTS` (or are the host of an
+entry in `RELIEF_ALLOWED_ORIGINS`). From a trusted proxy both the `Host` and the
+`X-Forwarded-Host` header must be known. Else the answer is 421
+`{"error": {"code": "unknown_host", "field": "RELIEF_ALLOWED_HOSTS"}}`.
+
 ## Errors
 
 `{"error": {"code": "queue_full", "field": "request.margin_mm"}}` – `field` only
@@ -100,6 +109,7 @@ the server log.
 | 409 | `job_not_finished`, `superseded`, `subject_not_ready` |
 | 413 | `file_too_large`, `too_many_pixels` |
 | 415 | `unsupported_type` |
+| 421 | `unknown_host` |
 | 422 | `invalid_request`, `invalid_image`, `svg_external_reference`, `time_limit`, `memory_limit` and the codes of engine and export |
 | 429 | `rate_limited` (with `Retry-After`) |
 | 500 | `internal_error`, `worker_crashed` |
