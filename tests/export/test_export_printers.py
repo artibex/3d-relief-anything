@@ -3,6 +3,8 @@
 # Public functions first, then the internals under test.
 from __future__ import annotations
 
+from itertools import product  # every width with every depth
+
 import pytest
 
 # The public error type and functions.
@@ -113,35 +115,35 @@ def test_placements_stay_on_the_bed_and_clear_of_the_tower(printer_id):
     bed = (low_x, low_y, low_x + bed_x, low_y + bed_y)
     placed = 0
     # A grid of sizes up to beyond the largest bed.
-    for width in range(30, 421, 15):
-        for depth in range(30, 421, 15):
-            for variant, count in (("swap", 8), ("parts", 2), ("parts", 8)):
-                tower = tower_size(spec, variant, count)
-                found = place(spec, (width, depth), tower)
-                # Sizes that do not fit are simply skipped.
-                if found is None:
-                    continue
-                # Count, so an always failing layout cannot pass.
-                placed += 1
-                model = (*found.model, found.model[0] + width, found.model[1] + depth)
-                # The model stays on the bed.
-                assert model[0] >= bed[0] and model[1] >= bed[1]
-                assert model[2] <= bed[2] and model[3] <= bed[3]
-                if found.tower is None:
-                    continue
-                # Tower rectangle must be free and on the bed.
-                reserved = (
-                    *found.tower,
-                    found.tower[0] + tower[0],
-                    found.tower[1] + tower[1],
-                )
-                # Tower and model never share space.
-                assert not _overlaps(model, reserved), (width, depth, variant)
-                assert reserved[2] <= bed[2] and reserved[3] <= bed[3]
-                blocked = (0, 0, *spec.exclude_mm)
-                # The cutter corner of X1 and P1 stays free.
-                assert not _overlaps(reserved, blocked)
-                assert not _overlaps(model, blocked)
+    sides = range(30, 421, 15)
+    towers = (("swap", 8), ("parts", 2), ("parts", 8))
+    for width, depth, (variant, count) in product(sides, sides, towers):
+        tower = tower_size(spec, variant, count)
+        found = place(spec, (width, depth), tower)
+        # Sizes that do not fit are simply skipped.
+        if found is None:
+            continue
+        # Count, so an always failing layout cannot pass.
+        placed += 1
+        model = (*found.model, found.model[0] + width, found.model[1] + depth)
+        # The model stays on the bed.
+        assert model[0] >= bed[0] and model[1] >= bed[1]
+        assert model[2] <= bed[2] and model[3] <= bed[3]
+        if found.tower is None:
+            continue
+        # Tower rectangle must be free and on the bed.
+        reserved = (
+            *found.tower,
+            found.tower[0] + tower[0],
+            found.tower[1] + tower[1],
+        )
+        # Tower and model never share space.
+        assert not _overlaps(model, reserved), (width, depth, variant)
+        assert reserved[2] <= bed[2] and reserved[3] <= bed[3]
+        blocked = (0, 0, *spec.exclude_mm)
+        # The cutter corner of X1 and P1 stays free.
+        assert not _overlaps(reserved, blocked)
+        assert not _overlaps(model, blocked)
     assert placed > 100
 
 

@@ -20,16 +20,25 @@ endif
 SERVICE := relief-anything
 # A new value rebuilds the layer with the operating system updates.
 SECURITY_REFRESH ?= $(shell date +%F)
+# Playwright is only needed for the browser check, so it is not locked.
 PLAYWRIGHT := playwright==1.63.0
+# PrusaSlicer for the slicer tests; a locally installed one wins.
+SLICER_IMAGE ?= relief-prusaslicer:dev
+# Where `make docs` writes the technical documentation.
+DOCS_OUT ?= public
 # Only podman needs to be told to keep the HEALTHCHECK.
 BUILD_FLAGS = $(if $(filter podman,$(ENGINE)),--format docker) \
 	$(AI_TARGET:%=--target %)
 # Own sources for the coding rules; vendored libraries are excluded.
 SOURCES = $(shell git ls-files -- '*.py' '*.js' '*.sh' ':!:*/vendor/*' ':!:.github/qa/*')
+# The two techdoc files copied from another repository keep their own style.
+COPIED := tools/techdoc/techdoc_workflows.py tools/techdoc/techdoc_yaml.py
+CODE = $(filter-out $(COPIED),$(SOURCES))
 export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: help podman-socket up up-local down logs status update \
-	setup lint qa test ui-check run image smoke scan
+	setup lint qa qa-shell qa-workflows qa-javascript test golden slicer-image \
+	slicer-test ui-browser ui-check run docs image compose-check smoke scan
 
 help: ## list the targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
@@ -69,12 +78,42 @@ setup: ## install the locked environment
 lint: ## ruff
 	uv run ruff check .
 
-qa: lint ## ruff and the coding rules
-	python3 .github/qa/qa-precheck.py . $(SOURCES)
-	python3 .github/qa/comment-runs.py $(filter-out %/lang/de.js %/lang/en.js,$(filter %.py %.js,$(SOURCES)))
+qa: lint qa-shell qa-workflows qa-javascript ## all static checks
+	python3 .github/qa/qa-precheck.py . $(CODE)
+	python3 .github/qa/comment-runs.py $(filter-out %/lang/de.js %/lang/en.js,$(filter %.py %.js,$(CODE)))
+	python3 tools/qa/layout.py .
+
+# The checkers are pinned binaries; a failed download fails the target.
+qa-shell: ## shellcheck
+	tool=$$(bash tools/qa/fetch_tool.sh shellcheck) && \
+		"$$tool" $(filter %.sh,$(SOURCES))
+
+qa-workflows: ## actionlint, with shellcheck for the run steps
+	tool=$$(bash tools/qa/fetch_tool.sh actionlint) && \
+		shellcheck=$$(bash tools/qa/fetch_tool.sh shellcheck) && \
+		"$$tool" -shellcheck "$$shellcheck"
+
+qa-javascript: ## oxlint
+	tool=$$(bash tools/qa/fetch_tool.sh oxlint) && \
+		python3 tools/qa/lint_js.py "$$tool" $(filter %.js,$(SOURCES))
 
 test: ## all tests
 	uv run pytest
+
+golden: ## renew the golden records after an intended change of the output
+	uv run python tests/export/golden_renew.py
+
+slicer-image: ## build the PrusaSlicer container of the slicer tests
+	$(ENGINE) build -t $(SLICER_IMAGE) -f tools/prusaslicer.Containerfile tools
+
+# The tests start the image with podman. Skips are listed with their reason.
+slicer-test: ## slice the written files with real slicers
+	command -v prusa-slicer > /dev/null || $(MAKE) slicer-image ENGINE=podman
+	RELIEF_PRUSA_SLICER_IMAGE=$(SLICER_IMAGE) RELIEF_REQUIRE_PRUSA_SLICER=1 \
+		uv run pytest -m slicer -rs
+
+ui-browser: ## install the browser of ui-check; BROWSER_DEPS=--with-deps in CI
+	uv run --with $(PLAYWRIGHT) playwright install $(BROWSER_DEPS) chromium
 
 ui-check: ## browser check of the interface; CHROMIUM=/path uses an installed one
 	uv run --with $(PLAYWRIGHT) python tests/web/ui_check.py --out build/ui \
@@ -83,12 +122,19 @@ ui-check: ## browser check of the interface; CHROMIUM=/path uses an installed on
 run: ## web interface on http://127.0.0.1:8000
 	uv run relief-anything serve
 
+docs: ## generated technical documentation into DOCS_OUT (default public/)
+	python3 tools/techdoc/techdoc.py --out $(DOCS_OUT)
+
 image: ## build the container image
 	$(ENGINE) build $(BUILD_FLAGS) --build-arg SECURITY_REFRESH=$(SECURITY_REFRESH) \
 		-t $(IMAGE) .
 
+compose-check: podman-socket ## validate every compose file
+	$(ENGINE) compose -f docker-compose.yml config -q
+	$(ENGINE) compose -f docker-compose.yml -f docker-compose.photo-ai.yml config -q
+
 smoke: ## run the built image hardened and offline, convert one example
 	bash docker/smoke.sh $(IMAGE) $(ENGINE) $(AI_TARGET)
 
-scan: ## scan the built image; fixable vulnerabilities fail
-	bash docker/scan.sh $(IMAGE) $(ENGINE)
+scan: ## scan the built image; fixable vulnerabilities fail. SBOM=file writes one
+	bash docker/scan.sh $(IMAGE) $(ENGINE) $(SBOM)

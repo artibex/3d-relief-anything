@@ -1,0 +1,22 @@
+{
+  "plugins": ["eslint"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "env": {
+    "browser": true,
+    "es2022": true
+  },
+  "rules": {
+    "eslint/complexity": ["error", { "max": 10 }],
+    "eslint/max-depth": ["error", { "max": 3 }],
+    "eslint/max-lines": ["error", { "max": 500 }],
+    "eslint/max-lines-per-function": ["error", { "max": 80, "skipComments": true, "skipBlankLines": true }],
+    "eslint/max-params": ["error", { "max": 5 }],
+    "eslint/eqeqeq": "error",
+    "eslint/no-var": "error",
+    "eslint/no-unused-vars": "error"
+  },
+  "ignorePatterns": ["**/vendor/**"]
+}

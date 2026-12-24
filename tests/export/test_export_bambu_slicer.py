@@ -31,7 +31,7 @@ from relief_anything.export.layout import require_placement
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import bambu_presets  # noqa: E402 - developer tool, not part of the package
-from resolve_bambu_presets import PRINTERS, write_cube  # noqa: E402
+from bambu_templates import PRINTERS, write_cube  # noqa: E402
 
 pytestmark = [
     pytest.mark.slicer,
