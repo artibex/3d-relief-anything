@@ -25,6 +25,9 @@ from relief_anything.export import get_printer, write_variant
 # Where PrusaSlicer comes from.
 IMAGE = os.environ.get("RELIEF_PRUSA_SLICER_IMAGE", "")
 NATIVE = shutil.which("prusa-slicer")
+AVAILABLE = bool(NATIVE or (IMAGE and shutil.which("podman")))
+# `make slicer-test` and CI set this: a missing slicer then fails instead of skipping.
+REQUIRED = os.environ.get("RELIEF_REQUIRE_PRUSA_SLICER") == "1"
 REPEATS = 3  # the tool change code once depended on uninitialised memory
 BROKEN_MOVE = re.compile(r"[XY]-?(?:inf|nan|\d{5,})")
 CASES = [("two", 2), ("swap", 8), ("parts", 4), ("parts", 8)]
@@ -33,11 +36,21 @@ PRINTERS = ["prusa_mk4s", "prusa_mini", "prusa_xl"]
 pytestmark = [
     pytest.mark.slicer,
     pytest.mark.skipif(
-        not NATIVE and not (IMAGE and shutil.which("podman")),
+        not AVAILABLE and not REQUIRED,
         reason="PrusaSlicer is missing: install prusa-slicer or set "
         "RELIEF_PRUSA_SLICER_IMAGE (see tools/prusaslicer.Containerfile)",
     ),
 ]
+
+
+@pytest.fixture(autouse=True)
+def slicer_present():
+    """Fail where the slicer is required and nothing can run it.
+
+    Args: none. Returns: nothing.
+    """
+    if not AVAILABLE:
+        pytest.fail("PrusaSlicer is required here but neither program nor image exists")
 
 
 def _slice(project: Path) -> None:
