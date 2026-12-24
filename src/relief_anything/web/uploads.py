@@ -15,6 +15,7 @@ from PIL import Image  # raster header
 
 from relief_anything.runtime.settings import Settings  # size limits
 from relief_anything.svg_scan import (
+    EMBEDDED_PICTURE,
     MAX_SVG_BYTES,
     SVG_ROOTS,
     SvgRefusedError,
@@ -31,7 +32,8 @@ XML_DECLARATION = re.compile(r"\A\s*<\?xml\s[^>]*?\?>")
 ENCODING = re.compile(r"encoding\s*=\s*[\"']([^\"']*)")
 # CSS may only point at elements of the same file; "++" and "?+" never backtrack.
 FOREIGN_CSS = re.compile(r"@import|url\(\s*+(?:['\"]\s*+)?+(?![#'\"\s])", re.I)
-EMBEDDED_RASTER = ("data:image/png", "data:image/jpeg", "data:image/webp")
+# Each of these means UTF-8, which is what the checks below read.
+ENCODINGS = ("utf-8", "us-ascii", "ascii")
 # API code of every reason the scanner can name.
 CODE_BY_REFUSAL = {
     "broken": "invalid_image",
@@ -39,6 +41,7 @@ CODE_BY_REFUSAL = {
     "too_deep": "invalid_image",
     "too_many_elements": "file_too_large",
     "too_many_pixels": "too_many_pixels",
+    "too_complex": "file_too_large",
 }
 
 
@@ -106,8 +109,8 @@ def _is_local_reference(value: str) -> bool:
     Returns:
         True for fragments and embedded raster images.
     """
-    value = value.strip().lower()
-    return value.startswith("#") or value.startswith(EMBEDDED_RASTER)
+    value = value.strip()  # no copy when there is nothing to cut
+    return value.startswith("#") or EMBEDDED_PICTURE.match(value) is not None
 
 
 def _check_attribute(local_name: str, value: str) -> None:
@@ -125,8 +128,8 @@ def _check_attribute(local_name: str, value: str) -> None:
     """
     if local_name in ("href", "src") and not _is_local_reference(value):
         raise ApiError("svg_external_reference")
-    # xml:base would turn local references into foreign ones.
-    if local_name == "base":
+    # xml:base would turn local references into foreign ones; an empty one cannot.
+    if local_name == "base" and value:
         raise ApiError("svg_external_reference")
     _check_style(value)
 
@@ -173,7 +176,7 @@ def check_svg(content: bytes, max_pixels: int = Settings.max_pixels) -> None:
     if declaration:
         encoding = ENCODING.search(declaration.group())
         # Another encoding could hide text from the checks below.
-        if encoding and encoding.group(1).lower() not in ("utf-8", "us-ascii"):
+        if encoding and encoding.group(1).lower() not in ENCODINGS:
             raise ApiError("invalid_image")
         text = text[declaration.end() :]
     if "<!ENTITY" in text:
