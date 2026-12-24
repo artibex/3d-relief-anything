@@ -3,7 +3,7 @@
 # COMPOSE_FILE=docker-compose.yml:docker-compose.photo-ai.yml
 
 services:
-  # 12 GB hold the model run (6.8 GB peak), one build (3 GB), server and previews.
+  # 12 GB hold the model run (6 GB peak), one build (3 GB), server and previews.
   relief-anything:
     image: ${RELIEF_IMAGE:-ghcr.io/artibex/3d-relief-anything:latest-photo-ai}
     build:

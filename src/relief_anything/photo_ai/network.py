@@ -59,7 +59,8 @@ def open_session(model_path: Path, threads: int):
     options.inter_op_num_threads = 1  # one graph at a time
     # The arena would keep gigabytes reserved after the run.
     options.enable_cpu_mem_arena = False
-    # Measured on this model: peak 6.0 GB instead of 6.8 GB, no slower, same mask.
+    # Measured on this model, same mask and no slower: the run peaks at 6.0 GB
+    # like this and at 6.8 GB with the graph optimisation of the defaults.
     options.graph_optimization_level = (
         onnxruntime.GraphOptimizationLevel.ORT_DISABLE_ALL
     )

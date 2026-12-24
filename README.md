@@ -93,8 +93,10 @@ checkout without a container: `uv sync --locked --extra photo-ai` and
 
 **What it needs**
 
-* About **8 GB of free memory** while a photo is cut out (the model peaks at
-  about 6.8 GB). Too heavy for small home servers and most single-board computers.
+* About **8 GB of free memory** while a photo is cut out: the model run peaks at
+  about 6 GB, and the app refuses to start it with less than 7.5 GB free
+  (`RELIEF_PHOTO_AI_MEMORY_MB`). Too heavy for small home servers and most
+  single-board computers.
 * About **15 to 60 seconds** per photo, depending on the processor.
 * About **200 MB more download** and 300 MB more disk space than the standard
   image.

@@ -31,7 +31,7 @@ from relief_anything.runtime.processes import (
     run_task,
 )
 
-# Limits of the previews.
+# Settings, the worker's limits and the refusal of a full queue.
 from relief_anything.runtime.settings import Settings
 from relief_anything.runtime.worker_setup import Limits, apply_limits, watch_parent
 from relief_anything.web.errors import ApiError
