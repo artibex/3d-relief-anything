@@ -224,6 +224,37 @@ def test_the_attributes_of_one_document_are_bounded(monkeypatch):
     assert engine_code_of(beyond) == "image_too_large"
 
 
+@pytest.mark.parametrize("count", [1_000, 1_001])
+def test_the_attributes_of_one_element_are_bounded(count):
+    """The renderer compares each attribute with all before it."""
+    attributes = " ".join(f'a{number}=""' for number in range(count))
+    content = svg(f"<g {attributes}/>")
+    # Each reader names the refusal with its own code.
+    expected = ("ok", "ok") if count == 1_000 else (
+        "file_too_large", "image_too_large")
+    assert (code_of(content), engine_code_of(content)) == expected
+
+
+def test_a_crowded_tag_is_refused_before_any_parser_runs(monkeypatch):
+    """Expat would build all its attributes while nothing else can run."""
+    def never(*_arguments, **_named):
+        """Fail when a parser is made. Returns: nothing."""
+        raise AssertionError("parsed a crowded tag")
+
+    # Spread over lines and with both quotes, as XML allows.
+    attributes = "".join(f"\n a{number} = '>'" for number in range(1_001))
+    content = svg(f"<g{attributes}/>")
+    monkeypatch.setattr(svg_scan.expat, "ParserCreate", never)
+    assert code_of(content) == "file_too_large"
+
+
+def test_many_equals_signs_in_text_are_no_crowded_tag():
+    """Scripts, style sheets and embedded XML are full of them."""
+    text = 'a="1" ' * 2_000
+    content = svg(f"<desc><![CDATA[{text}]]></desc><g id='{'x=' * 2_000}'/>")
+    assert (code_of(content), engine_code_of(content)) == ("ok", "ok")
+
+
 def test_the_expanded_length_of_all_names_is_bounded(monkeypatch):
     """What the engine's tree would copy is counted, not only the names."""
     # The default namespace has 26 characters: root and one child fit.

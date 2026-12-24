@@ -5,6 +5,8 @@ import base64  # embedded pictures
 import io  # pictures in memory
 import subprocess  # a hang must not take pytest down
 import sys  # own interpreter for the hang probes
+import threading  # parallel uploads
+import time  # keep one scan running
 import xml.etree.ElementTree as ElementTree  # read what the engine kept
 import zlib  # hand-made PNG without the pixel memory
 from collections import Counter  # elements of a drawing
@@ -214,6 +216,33 @@ def test_oversize_documents_are_refused_before_parsing(monkeypatch):
     # One document just past the common limit.
     content = f"<svg {NS}>".encode() + b" " * limit + b"</svg>"
     assert refusal_of(content) == "file_too_large"
+
+
+def test_parallel_uploads_are_scanned_one_after_another(monkeypatch):
+    """Eight scans at once would need eight times the memory of one."""
+    import relief_anything.web.uploads as uploads
+
+    # Who is inside now, and how many were seen at each entry.
+    running, most = [], []
+
+    def slow(*_arguments):
+        """Count who is inside at the same time. Returns: nothing."""
+        running.append(1)
+        most.append(len(running))
+        # Long enough for the other threads to arrive.
+        time.sleep(0.05)
+        running.pop()
+
+    monkeypatch.setattr(uploads, "scan_svg", slow)
+    threads = [threading.Thread(target=check_svg, args=(PLAIN.encode(),))
+               for _ in range(4)]
+    # All four start before the first one is done.
+    for thread in threads:
+        thread.start()
+    # Wait for the last one.
+    for thread in threads:
+        thread.join()
+    assert most == [1, 1, 1, 1]
 
 
 @pytest.mark.parametrize(

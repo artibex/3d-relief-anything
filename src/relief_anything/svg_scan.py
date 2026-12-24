@@ -27,6 +27,8 @@ MAX_SVG_BYTES = 5 * MEGABYTE  # for the upload check and, through it, the engine
 MAX_ELEMENTS = 200_000  # far above real drawings, small enough for a tree
 MAX_DEPTH = 256  # deeper trees overflow recursive serialisers
 MAX_ATTRIBUTES = 500_000  # of all elements; each one costs memory in the tree
+# Real files have a few dozen; the renderer compares each with all before it.
+MAX_ELEMENT_ATTRIBUTES = 1_000
 # ">" and '"' grow when written; with 4 bytes per character that fills memory.
 MAX_WIDE_GROWING = 500_000
 SVG_ROOTS = ("svg", "svg:svg")  # accepted names of the root element
@@ -40,6 +42,13 @@ PICTURE_TYPES = r"data:image/(?:png|jpe?g|gif|webp)"
 EMBEDDED_PICTURE = re.compile(PICTURE_TYPES, re.I | re.A)  # allowed link target
 # What is measured here and handed to the renderer by the engine.
 RASTER_DATA_URL = re.compile(PICTURE_TYPES + r"[;,]", re.I | re.A)
+# A start tag with too many attributes, found before expat builds them all: that
+# one step holds the interpreter lock for so long that no request gets through.
+CROWDED_TAG = re.compile(
+    r"<[^\s/<>!?]++"
+    r"""(?>\s++[^\s=/<>"']++\s*+=\s*+(?>"[^<"]*+"|'[^<']*+'))"""
+    f"{{{MAX_ELEMENT_ATTRIBUTES + 1}}}"
+)
 
 
 class SvgRefusedError(Exception):
@@ -89,6 +98,9 @@ def root_name(head: str, complete: bool) -> str | None:
     parser = expat.ParserCreate()  # without namespaces: names stay as written
     parser.StartDoctypeDeclHandler = on_doctype
     parser.StartElementHandler = lambda name, _attributes: stop_at(name)
+    # The caller then judges by the text; the scan refuses the document anyway.
+    if CROWDED_TAG.search(head):
+        return None
     # Either handler ends the run long before a large document has been read.
     try:
         parser.Parse(head, complete)
@@ -261,7 +273,8 @@ class _Scan:
         names, values = attributes[0::2], attributes[1::2]
         self.attributes += len(names)
         # Checked before any attribute is looked at.
-        if self.attributes > MAX_ATTRIBUTES:
+        crowded = len(names) > MAX_ELEMENT_ATTRIBUTES
+        if crowded or self.attributes > MAX_ATTRIBUTES:
             raise SvgRefusedError("too_complex")
         self.names.enter(name, names, values)
         # Children of a style element belong to its style sheet.
@@ -361,6 +374,9 @@ def scan_svg(
     Raises:
         SvgRefusedError: Broken XML or a bound is exceeded.
     """
+    # The upload check passes text; the handler below also catches other encodings.
+    if isinstance(document, str) and CROWDED_TAG.search(document):
+        raise SvgRefusedError("too_complex")
     scan = _Scan(max_pixels, visit_attribute, visit_style)
     # No namespace processing: expat would copy the URI in front of every name.
     parser = expat.ParserCreate()
