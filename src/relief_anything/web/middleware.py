@@ -11,12 +11,13 @@ from urllib.parse import urlsplit  # hosts of allowed origins
 from starlette.datastructures import Headers, MutableHeaders  # header access
 from starlette.responses import RedirectResponse  # trailing slash
 
-from relief_anything.web import security
-from relief_anything.web.errors import ApiError, error_response
+from relief_anything.web import bodies, security
+from relief_anything.web.errors import error_response
 from relief_anything.web.settings import Settings
 
 LOG = logging.getLogger("relief_anything")  # server log
 LOGGED_HOST_LENGTH = 100  # enough to recognise a host name
+UPLOAD_RETRY_SECONDS = 5  # advice when every upload slot is taken
 MEGABYTE = 1024 * 1024  # bytes per megabyte
 JSON_BODY_LIMIT = 64 * 1024  # largest settings body
 FORM_OVERHEAD = 64 * 1024  # multipart framing around the image
@@ -47,6 +48,7 @@ class GuardMiddleware:
         origin_hosts = (urlsplit(origin).hostname for origin in origins)
         self.allowed_hosts = (*settings.allowed_hosts, *filter(None, origin_hosts))
         self.changes = security.RateLimiter(settings.rate_per_minute)
+        self.slots = bodies.UploadSlots()  # uploads in progress
         # Separate budgets for changes, live previews and status polls.
         self.live = security.RateLimiter(settings.rate_per_minute * LIVE_FACTOR)
         self.reads = security.RateLimiter(settings.rate_per_minute * READ_FACTOR)
@@ -98,12 +100,47 @@ class GuardMiddleware:
             await refusal(scope, receive, send_guarded)
             return
         try:
-            await self.app(scope, self._bounded(scope, receive), send_guarded)
+            await self._serve(scope, receive, send_guarded)
         except Exception:  # no traceback or path may reach the client
             LOG.exception("request failed")
             if started:
                 raise
             await error_response("internal_error")(scope, receive, send_guarded)
+
+    async def _serve(self, scope, receive, send) -> None:
+        """Run the application with a watched body, uploads only in a free slot.
+
+        Args:
+            scope: Connection data.
+            receive: Incoming messages.
+            send: Outgoing messages.
+
+        Returns:
+            Nothing.
+        """
+        watched = bodies.bounded_receive(receive, self._body_limit(scope))
+        # Only the upload route takes files, so only it needs a slot.
+        if not (scope["method"] == "POST" and scope["path"] == UPLOAD_PATH):
+            await self.app(scope, watched, send)
+            return
+        client = self._client(scope)
+        # Refused before a single byte of the body is read.
+        if not self.slots.take(client):
+            retry = {"retry-after": str(UPLOAD_RETRY_SECONDS)}
+            await error_response("busy", headers=retry)(scope, receive, send)
+            return
+        # The slot covers the whole request, as long as its temporary file lives.
+        try:
+            await self.app(scope, watched, send)
+        finally:
+            self.slots.give_back(client)
+
+    def _client(self, scope) -> str:
+        """Name the client of a request. Args: scope. Returns: its address."""
+        peer = (scope.get("client") or ("unknown", 0))[0]
+        # Behind a trusted proxy each real client has its own budget.
+        trusted = self.settings.trusted_proxies
+        return security.client_address(peer, Headers(scope=scope), trusted)
 
     def _unknown_host(self, scope):
         """Refuse a request under a name this server does not know.
@@ -174,8 +211,9 @@ class GuardMiddleware:
         headers = Headers(scope=scope)
         peer = (scope.get("client") or ("unknown", 0))[0]
         trusted = self.settings.trusted_proxies
-        # Behind a trusted proxy each real client has its own budget.
-        client = security.client_address(peer, headers, trusted)
+        # Budgets count per real client, also behind a proxy.
+        client = self._client(scope)
+        # Reading is cheap, so only changes count against the small budget.
         changing = scope["method"] not in security.SAFE_METHODS
         limiter = self.changes if changing else self.reads
         if LIVE_PATH.fullmatch(scope["path"]):
@@ -199,32 +237,3 @@ class GuardMiddleware:
             # An announced oversize is refused before reading.
             return error_response("file_too_large")
         return None
-
-    def _bounded(self, scope, receive):
-        """Count the body bytes, because Content-Length may be absent.
-
-        Args:
-            scope: Connection data.
-            receive: Original receiver.
-
-        Returns:
-            Receiver that raises ApiError beyond the limit.
-        """
-        limit = self._body_limit(scope)
-        received = 0
-
-        async def receive_bounded():
-            """Pass one message on while the total stays in bounds.
-
-            Returns:
-                The ASGI message.
-            """
-            nonlocal received
-            message = await receive()
-            received += len(message.get("body", b""))
-            # The HTTP error passes FastAPI's body parser unchanged.
-            if received > limit:
-                raise ApiError("file_too_large")
-            return message
-
-        return receive_bounded

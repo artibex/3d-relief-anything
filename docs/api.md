@@ -96,6 +96,13 @@ entry in `RELIEF_ALLOWED_ORIGINS`). From a trusted proxy both the `Host` and the
 `X-Forwarded-Host` header must be known. Else the answer is 421
 `{"error": {"code": "unknown_host", "field": "RELIEF_ALLOWED_HOSTS"}}`.
 
+## Request bodies
+
+At most 8 uploads run at once, 4 per client address; one more gets 503 `busy`
+with `Retry-After`. A body that pauses for 30 s, or after 30 s averages less than
+16 KiB/s, is dropped with 408 `busy` and the connection is closed. A slow but
+steady line is fine: 20 MB may take about 22 minutes.
+
 ## Errors
 
 `{"error": {"code": "queue_full", "field": "request.margin_mm"}}` – `field` only
@@ -106,6 +113,7 @@ the server log.
 |---|---|
 | 403 | `forbidden_origin` |
 | 404 | `not_found` |
+| 408 | `busy` (stalled or too slow body) |
 | 409 | `job_not_finished`, `superseded`, `subject_not_ready` |
 | 413 | `file_too_large`, `too_many_pixels` |
 | 415 | `unsupported_type` |
