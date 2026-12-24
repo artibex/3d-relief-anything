@@ -431,12 +431,14 @@ class JobManager:
                 cancel=job.cancel_requested,
             )
         except ReliefError as error:
-            LOG.warning("job failed: %s", error)
+            # The step says how far the build came; no file names in the log.
+            step = job.step or "start"
+            LOG.warning("job %s failed at step %s: %s", job.job_id, step, error)
             job.state = "cancelled" if error.code == "cancelled" else "failed"
             # A wish of the user is not an error.
             job.error = "" if job.state == "cancelled" else error.code
         except Exception:  # the queue worker must survive every failure
-            LOG.exception("job failed unexpectedly")
+            LOG.exception("job %s failed unexpectedly", job.job_id)
             job.state, job.error = "failed", "internal_error"
         else:
             job.files = outcome["files"]

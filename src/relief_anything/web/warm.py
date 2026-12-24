@@ -25,6 +25,7 @@ from relief_anything.web.errors import ApiError
 from relief_anything.web.processes import (
     MEMORY_CHECK_SECONDS,
     POLL_SECONDS,
+    death_of,
     kill_process,
     process_tree,
     resident_mb,
@@ -116,15 +117,13 @@ class WarmWorker:
         Raises:
             ReliefError: Crash, cancel or exceeded limit; the worker is then useless.
         """
-        from relief_anything.contracts import ReliefError  # imports numpy
-
         try:
             self.connection.send_bytes(pickle.dumps((target, args)))
             self._await_answer(stop)
             # Either a result or a coded failure.
             return self.connection.recv()
         except (EOFError, OSError):
-            raise ReliefError(self._death_code()) from None
+            raise death_of(self.process) from None
 
     def _await_answer(self, stop: threading.Event) -> None:
         """Sleep until the answer arrives, watching time and memory.
@@ -150,7 +149,7 @@ class WarmWorker:
                 raise ReliefError("time_limit")
             # A vanished process will never answer.
             if not self.process.is_alive() and not self.connection.poll():
-                raise ReliefError(self._death_code())
+                raise death_of(self.process)
             if time.monotonic() < next_memory_check:
                 continue
             # Reading the process tree is not free.
@@ -165,15 +164,6 @@ class WarmWorker:
             Megabytes.
         """
         return resident_mb(process_tree(self.process.pid or 0))
-
-    def _death_code(self) -> str:
-        """Name the reason of an unexpected end.
-
-        Returns:
-            "memory_limit" after the kernel's kill, else "worker_crashed".
-        """
-        self.process.join(POLL_SECONDS)
-        return "memory_limit" if self.process.exitcode == -9 else "worker_crashed"
 
     def is_reusable(self) -> bool:
         """Tell whether the worker should serve another call.

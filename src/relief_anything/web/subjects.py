@@ -384,14 +384,17 @@ class SubjectManager:
                 cancel=run.cancel_requested,
             )
         except ReliefError as error:
-            LOG.warning("cut-out failed: %s", error)
+            step = run.step or "start"
+            LOG.warning(
+                "cut-out of %s failed at step %s: %s", run.upload_id, step, error
+            )
             # A wish of the user is not an error.
             if error.code == "cancelled":
                 self._finish(run, "cancelled")
             else:
                 self._finish(run, "failed", error.code)
         except Exception:  # the model thread must survive every failure
-            LOG.exception("cut-out failed unexpectedly")
+            LOG.exception("cut-out of %s failed unexpectedly", run.upload_id)
             self._finish(run, "failed", "internal_error")
         else:
             self._finish(run, "done")

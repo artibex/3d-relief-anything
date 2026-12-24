@@ -24,6 +24,7 @@ from collections.abc import Callable  # types of callbacks
 from contextlib import suppress  # processes that are already gone
 from dataclasses import dataclass  # task record
 from multiprocessing.connection import wait  # sleep until a worker speaks
+from typing import TYPE_CHECKING  # names used in annotations only
 
 # What a worker does to itself, shared with the warm workers.
 from relief_anything.web.worker_setup import (
@@ -32,6 +33,9 @@ from relief_anything.web.worker_setup import (
     apply_limits,
     watch_parent,
 )
+
+if TYPE_CHECKING:  # the module imports numpy
+    from relief_anything.contracts import ReliefError
 
 POLL_SECONDS = 0.1  # reaction time for cancel and time limit
 MEMORY_CHECK_SECONDS = 0.25  # reading /proc costs more than a poll
@@ -153,6 +157,31 @@ def _worker_main(connection, parent_pid, own_group, limits, threads, payload) ->
     connection.close()
 
 
+def death_of(process) -> ReliefError:
+    """Name why a worker ended without answering.
+
+    Args:
+        process: The dead or dying worker process.
+
+    Returns:
+        memory_limit or worker_crashed, with the signal or exit code as detail.
+    """
+    from relief_anything.contracts import ReliefError  # imports numpy
+
+    process.join(EXIT_GRACE_SECONDS)
+    status = process.exitcode
+    # Only the kernel's out-of-memory killer sends SIGKILL on its own.
+    code = "memory_limit" if status == -signal.SIGKILL else "worker_crashed"
+    # Still alive means that only the pipe broke.
+    if status is None:
+        return ReliefError(code, "pipe closed, process still running")
+    if status >= 0:
+        return ReliefError(code, f"exit code {status}")
+    # Real-time signals have a number but no name.
+    name = next((item.name for item in signal.Signals if item == -status), -status)
+    return ReliefError(code, f"signal {name}")
+
+
 def kill_process(process, own_group: bool) -> None:
     """End a started process together with everything it started.
 
@@ -228,17 +257,13 @@ class _Worker:
             return True
         return not self.process.is_alive() and not self.connection.poll()
 
-    def death_code(self) -> str:
-        """Name the reason of an unexpected end.
+    def death_error(self) -> ReliefError:
+        """Describe an unexpected end.
 
         Returns:
-            Error code for the user interface.
+            Failure with the code for the user and the exit status for the log.
         """
-        self.process.join(EXIT_GRACE_SECONDS)
-        # Only the kernel's out-of-memory killer sends SIGKILL on its own.
-        if self.process.exitcode == -signal.SIGKILL:
-            return "memory_limit"
-        return "worker_crashed"
+        return death_of(self.process)
 
     def kill(self) -> None:
         """End the worker and everything it started.
@@ -291,7 +316,7 @@ def _collect(
                 raise ReliefError(message[1], message[2])
         # A worker that vanished without a result has crashed.
         if index in running and worker.has_died():
-            raise ReliefError(worker.death_code())
+            raise worker.death_error()
 
 
 def _exceeded_limit(

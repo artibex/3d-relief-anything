@@ -98,5 +98,6 @@ def run_cut_out(
     except ReliefError as error:
         # Exceeding the limit and the kernel's kill mean the same to the user.
         if error.code == "memory_limit":
-            raise ReliefError("not_enough_memory", "the model run ran out") from error
+            reason = f"the model run ran out ({error.detail or 'memory watch'})"
+            raise ReliefError("not_enough_memory", reason) from error
         raise
