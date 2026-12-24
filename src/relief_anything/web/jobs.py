@@ -101,6 +101,7 @@ class JobManager:
         self.changed = threading.Condition()  # guards jobs and queue
         self.stopping = False
         self.running = 0
+        self.preparing = 0  # places reserved by submits that still copy
         self.threads: list[threading.Thread] = []
 
     def start(self) -> None:
@@ -148,7 +149,8 @@ class JobManager:
         """
         with self.changed:
             idle = max(0, self.settings.parallel_builds - self.running)
-            if len(self.queue) >= self.settings.queue_length + idle:
+            taken = len(self.queue) + self.preparing
+            if taken >= self.settings.queue_length + idle:
                 # The client may try again shortly.
                 raise ApiError("queue_full", retry_after=30)
 
@@ -173,11 +175,56 @@ class JobManager:
         Raises:
             ApiError: queue_full.
         """
-        self.check_capacity()
+        # Checking and reserving in one step keeps the bound under concurrency.
+        with self.changed:
+            self.check_capacity()
+            self.preparing += 1
+        # The copy runs outside the lock, so polling is never held up.
+        try:
+            job = self._prepare(image_path, slug, request, notes)
+        except BaseException:
+            # Nothing was queued, so the place is free again.
+            with self.changed:
+                self.preparing -= 1
+            raise
+        # The place becomes an entry of the queue and one worker wakes.
+        with self.changed:
+            self.preparing -= 1
+            self.jobs[job.job_id] = job
+            self.queue.append(job)
+            # One sleeping worker is enough for one job.
+            self.changed.notify()
+        # Callers report the queued state.
+        return job
+
+    def _prepare(
+        self,
+        image_path: Path,
+        slug: str,
+        request: ReliefRequest,
+        notes: tuple[str, ...],
+    ) -> Job:
+        """Fill the folder of a new job.
+
+        Args:
+            image_path: Image of an upload.
+            slug: Harmless image name.
+            request: Choices of the user.
+            notes: Warnings known before the build.
+
+        Returns:
+            The job, not yet known to the queue.
+        """
         job_id, folder = self.storage.create("jobs")
         # The copy keeps the job independent of the upload's lifetime.
         own_image = folder / f"input{image_path.suffix}"
-        shutil.copyfile(image_path, own_image)
+        try:
+            shutil.copyfile(image_path, own_image)
+        except BaseException:
+            # A folder without a job would only wait for the cleanup.
+            self.storage.remove(folder)
+            raise
+        # Only fixed names are used, never the user's file name.
         job = Job(
             job_id,
             slug,
@@ -187,12 +234,6 @@ class JobManager:
             notes=notes,
         )
         job.save()
-        # Register and wake one worker.
-        with self.changed:
-            self.jobs[job_id] = job
-            self.queue.append(job)
-            self.changed.notify()
-        # Callers report the queued state.
         return job
 
     def get(self, job_id: str) -> Job:
