@@ -13,12 +13,11 @@ from dataclasses import dataclass, replace  # immutable catalogue entries
 from functools import cache  # read the file once
 from pathlib import Path  # locate the package data
 
-from relief_anything.contracts import PrinterInfo, ReliefError
+from relief_anything.contracts import LIMITS, PrinterInfo, ReliefError
 
 RESOURCE_DIR = Path(__file__).resolve().parent / "resources"  # packaged files
 CUSTOM_ID = "custom"  # the entry with a free bed size
-MIN_BED_MM = 50.0  # smallest custom bed that can hold a relief
-MAX_BED_MM = 1000.0  # larger values are certainly typing errors
+MIN_BED_MM, MAX_BED_MM = LIMITS["bed_mm"]  # range of each side of a custom bed
 
 
 @dataclass(frozen=True)

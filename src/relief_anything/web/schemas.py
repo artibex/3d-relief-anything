@@ -10,8 +10,11 @@ from typing import Annotated  # bounded field types
 from pydantic import BaseModel, ConfigDict, Field, field_validator  # validation
 
 from relief_anything.contracts import (
+    LIMITS,
     MAX_COLOURS,
+    MAX_SIZES,
     MIN_COLOURS,
+    VARIANTS,
     AnalyzeOptions,
     BackgroundMode,
     ImageMode,
@@ -25,10 +28,24 @@ from relief_anything.contracts import (
 MAX_MERGED_COLOURS = 16  # image colours folded into one entry
 Channel = Annotated[int, Field(ge=0, le=255)]
 Rgb = tuple[Channel, Channel, Channel]
-Millimetres = Annotated[float, Field(allow_inf_nan=False)]
-LongSide = Annotated[float, Field(ge=20, le=1000, allow_inf_nan=False)]
+
+
+def within_limits(setting: str):
+    """Number type bounded by the shared limits.
+
+    Args:
+        setting: Key of LIMITS.
+
+    Returns:
+        Annotated float that refuses values outside the range, also NaN.
+    """
+    lowest, highest = LIMITS[setting]
+    return Annotated[float, Field(ge=lowest, le=highest, allow_inf_nan=False)]
+
+
+LongSide = within_limits("long_sides_mm")
 # Custom beds from small to very large printers.
-BedSide = Annotated[float, Field(ge=50, le=2000, allow_inf_nan=False)]
+BedSide = within_limits("bed_mm")
 
 
 class StrictModel(BaseModel):
@@ -72,30 +89,28 @@ class ReliefRequestIn(StrictModel):
     printer_id: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,60}$")] = "bambu_p2s"
     bed_mm: tuple[BedSide, BedSide] | None = None
     # What to build and at which sizes.
-    variants: Annotated[list[VariantId], Field(min_length=1, max_length=3)] = [
-        "two",
-        "swap",
-        "parts",
-    ]
-    long_sides_mm: Annotated[list[LongSide], Field(min_length=1, max_length=6)] = [
-        160.0
-    ]
+    variants: Annotated[
+        list[VariantId], Field(min_length=1, max_length=len(VARIANTS))
+    ] = list(VARIANTS)
+    long_sides_mm: Annotated[
+        list[LongSide], Field(min_length=1, max_length=MAX_SIZES)
+    ] = [160.0]
     mode: ImageMode = "auto"
     background: BackgroundMode = "auto"
     # Shape of the plate and its border.
     outline: OutlineShape = "motif"
-    margin_mm: Annotated[Millimetres, Field(ge=0, le=30)] = 4.0
-    frame_mm: Annotated[Millimetres, Field(ge=0, le=20)] = 0.0
-    base_mm: Annotated[Millimetres, Field(ge=0.6, le=10)] = 2.0
+    margin_mm: within_limits("margin_mm") = 4.0
+    frame_mm: within_limits("frame_mm") = 0.0
+    base_mm: within_limits("base_mm") = 2.0
     # Printability and surface.
-    min_feature_mm: Annotated[Millimetres, Field(ge=0.2, le=3)] = 0.45
-    texture_mm: Annotated[Millimetres, Field(ge=0, le=1.5)] = 0.6
-    relief_scale: Annotated[float, Field(ge=1, le=3, allow_inf_nan=False)] = 1.0
-    first_layer_mm: Annotated[Millimetres, Field(ge=0.08, le=0.6)] = 0.2
+    min_feature_mm: within_limits("min_feature_mm") = 0.45
+    texture_mm: within_limits("texture_mm") = 0.6
+    relief_scale: within_limits("relief_scale") = 1.0
+    first_layer_mm: within_limits("first_layer_mm") = 0.2
     # Thinner layers give finer height steps.
-    layer_mm: Annotated[Millimetres, Field(ge=0.04, le=0.4)] = 0.12
+    layer_mm: within_limits("layer_mm") = 0.12
     # Layer heights of the two print methods.
-    parts_layer_mm: Annotated[Millimetres, Field(ge=0.04, le=0.4)] = 0.2
+    parts_layer_mm: within_limits("parts_layer_mm") = 0.2
 
     def to_contract(self) -> ReliefRequest:
         """Convert to the shared type, without repeated sizes or variants.

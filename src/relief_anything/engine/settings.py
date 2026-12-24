@@ -84,15 +84,8 @@ LIGHT_LIGHTNESS = 80.0  # Lab L of colours that need extra thickness
 LIGHT_CONTRAST_L = 20.0  # "over a darker colour" starts here
 LIGHT_BAND_MM = 1.2  # thickness of a light colour over a darker one
 COLOUR_BAND_MM = 0.6  # thickness of every other colour band
-MIN_BASE_MM = 0.6  # a thinner plate breaks
-MAX_BASE_MM = 20.0  # sanity limit of the request
-MIN_RELIEF_SCALE = 1.0  # thinner bands let the colour below shine through
-MAX_RELIEF_SCALE = 3.0  # higher walls show more of the bands below
-MAX_TEXTURE_MM = 1.5  # higher shading relief breaks off
 
 # --- outline ---------------------------------------------------------------
-MAX_LONG_SIDE_MM = 600.0  # sanity limit of the request
-MIN_LONG_SIDE_MM = 20.0  # smaller objects cannot show colours
 NECK_MM = 1.6  # thinnest connection between two halves of the plate
 BRIDGE_MM = 3.0  # width of an added connecting bridge
 MIN_HOLE_MM2 = 6.0  # smaller holes in the plate are filled

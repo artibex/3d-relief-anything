@@ -3,7 +3,7 @@ import { colourKey, parseHex, toHex } from "./colours.js";
 import { announce, byId, choice, element } from "./dom.js";
 import { t } from "./i18n.js";
 // Selected colour and palette live in the state.
-import { MIN_COLOURS, model } from "./state.js";
+import { model } from "./state.js";
 
 let selected = null; // key of the colour whose options are open
 let changed = () => {}; // called after every edit
@@ -178,7 +178,7 @@ function options(names) {
     // Order and side of the two-colour version.
     moveButtons(index, names[index]), sideChoice(colour, index, names[index])];
   // Two colours are the minimum of a relief.
-  if (model.palette.length > MIN_COLOURS) parts.push(mergeRow(index, names));
+  if (model.palette.length > model.limits.colours[0]) parts.push(mergeRow(index, names));
   if (colour.merged_rgbs?.length) {
     parts.push(element("p", { text: t("merged_count", { count: colour.merged_rgbs.length }) }));
   }

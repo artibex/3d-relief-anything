@@ -7,7 +7,7 @@ something are refused when another web page started them (`Sec-Fetch-Site` /
 | Method and path | Body | Answer |
 |---|---|---|
 | `GET /api/health` | – | `{"status": "ok", "version", "engine", "export"}` |
-| `GET /api/config` | – | `{"max_upload_mb", "max_pixels", "retention_hours", "photo_ai"}` |
+| `GET /api/config` | – | `{"max_upload_mb", "max_pixels", "retention_hours", "photo_ai", "limits"}` |
 | `GET /api/printers` | – | `{"printers": [PrinterInfo]}`, the last entry is `custom` |
 | `POST /api/uploads?max_colours&mode&background` | multipart field `file` | 201 `{"id", "name", "analysis"}` |
 | `POST /api/uploads/{id}/analysis` | `{"max_colours", "mode", "background"}` | `{"analysis"}` |
@@ -26,8 +26,21 @@ something are refused when another web page started them (`Sec-Fetch-Site` /
 
 `request` has the fields of `ReliefRequest` in
 `src/relief_anything/contracts.py`; `palette` is required (bottom to top, as
-delivered by the analysis). Unknown fields are refused. `texture_mm` is 0 to
-1.5, `relief_scale` 1 to 3.
+delivered by the analysis). Unknown fields are refused. Every number has one
+range, which `/api/config` sends as `"limits": {"<name>": [lowest, highest]}`
+(both included); `colours` is the number of palette entries, `bed_mm` holds for
+each side of the own printer bed:
+
+| Name | Range | Name | Range |
+|---|---|---|---|
+| `long_sides_mm` | 20 to 600 | `texture_mm` | 0 to 1.5 |
+| `bed_mm` | 50 to 1000 | `relief_scale` | 1 to 3 |
+| `margin_mm` | 0 to 60 | `first_layer_mm` | 0.08 to 0.6 |
+| `frame_mm` | 0 to 30 | `layer_mm` | 0.04 to 0.4 |
+| `base_mm` | 0.6 to 10 | `parts_layer_mm` | 0.04 to 0.4 |
+| `min_feature_mm` | 0.2 to 3 | `colours` | 2 to 8 |
+
+One request holds at most six sizes.
 
 The example drawings of the start page are static files
 (`static/examples/*.svg`, copies of `examples/`); the page uploads them like any

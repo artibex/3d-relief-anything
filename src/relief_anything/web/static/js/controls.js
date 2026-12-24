@@ -6,30 +6,29 @@ import { createSlider } from "./slider.js";
 import { currentSurface, scaleForHeight, totalHeight, variantLabel } from "./stage.js";
 import { renderSubject } from "./subject.js";
 import {
-  // Bounds, defaults and the chosen values.
-  bedSize, DEFAULTS, MAX_COLOURS, MIN_COLOURS, model, VARIANTS,
+  // Defaults, server limits and the chosen values.
+  bedSize, DEFAULTS, model, VARIANTS,
 // The same fields that the request carries.
 } from "./state.js";
 
 // Shapes of the base plate.
 const OUTLINES = ["motif", "rectangle", "rounded", "circle"];
 const EXTRA_SIZES = [80, 120, 160, 200, 250];
-const SMALLEST_SIZE = 20;
-// field, id, min, max, step of the plain millimetre sliders.
+// field, id and step of the plain millimetre sliders.
 const MAIN_SLIDERS = [
-  ["margin_mm", "margin", 0, 30, 0.5],
-  ["frame_mm", "frame", 0, 20, 0.5],
+  ["margin_mm", "margin", 0.5],
+  ["frame_mm", "frame", 0.5],
 ];
 // Settings that few people need.
 const MORE_SLIDERS = [
-  ["texture_mm", "texture", 0, 1.5, 0.05],
-  ["base_mm", "base-height", 0.6, 10, 0.1],
+  ["texture_mm", "texture", 0.05],
+  ["base_mm", "base-height", 0.1],
   // Printability of thin lines.
-  ["min_feature_mm", "min-feature", 0.2, 3, 0.05],
+  ["min_feature_mm", "min-feature", 0.05],
   // Layer heights as the slicer uses them.
-  ["first_layer_mm", "first-layer", 0.08, 0.6, 0.02],
-  ["layer_mm", "layer", 0.04, 0.4, 0.02],
-  ["parts_layer_mm", "parts-layer", 0.04, 0.4, 0.02],
+  ["first_layer_mm", "first-layer", 0.02],
+  ["layer_mm", "layer", 0.02],
+  ["parts_layer_mm", "parts-layer", 0.02],
 ];
 // Only for an own printer.
 const BED_SLIDERS = [["bed_width", "bed-width"], ["bed_depth", "bed-depth"]];
@@ -58,16 +57,24 @@ function fieldSlider(field, spec) {
   return slider.node;
 }
 
+// Range of a setting as the server accepts it.
+function bounds(setting) {
+  const [min, max] = model.limits[setting];
+  return { min, max };
+}
+
 // Table rows become sliders.
 const plainSliders = (table) =>
-  table.map(([field, id, min, max, step]) => fieldSlider(field, { id, min, max, step }));
+  table.map(([field, id, step]) => fieldSlider(field, { id, step, ...bounds(field) }));
 
-const largestSize = () => Math.floor(Math.max(...bedSize()));
+// The bed limits the size as well as the server does.
+const largestSize = () =>
+  Math.min(bounds("long_sides_mm").max, Math.floor(Math.max(...bedSize())));
 
 // Height is stored as a factor but read and typed in millimetres.
 function heightSlider() {
   return fieldSlider("relief_scale", {
-    id: "height", min: 1, max: 3, step: 0.1, digits: 1,
+    id: "height", ...bounds("relief_scale"), step: 0.1, digits: 1,
     // Read as total height, stored as a factor.
     shown: (scale) => totalHeight(scale),
     fromShown: (height) => scaleForHeight(height),
@@ -84,7 +91,7 @@ function colourSlider() {
     onclick: () => change("colours", 0, true),
   });
   const node = fieldSlider("colours", {
-    id: "colour-count", min: MIN_COLOURS, max: MAX_COLOURS, step: 1,
+    id: "colour-count", ...bounds("colours"), step: 1,
     // No unit text: the label already says colours.
     unit: "", spokenUnit: t("colours_unit"), fallback: undefined, aside: auto,
     // In automatic mode the slider shows what was found.
@@ -161,15 +168,17 @@ function renderBuildChoices() {
 // Create every control again, for a new language or a restored state.
 export function renderControls() {
   sliders = {};
+  // The bed may end the size slider early.
+  const size = { id: "size", ...bounds("long_sides_mm"), max: largestSize(), step: 1 };
   byId("sliders-main").replaceChildren(
     // The main sliders in the order people use them.
-    fieldSlider("size_mm", { id: "size", min: SMALLEST_SIZE, max: largestSize(), step: 1 }),
+    fieldSlider("size_mm", size),
     colourSlider(), heightSlider(), ...plainSliders(MAIN_SLIDERS));
   byId("sliders-more").replaceChildren(...plainSliders(MORE_SLIDERS));
   // Two sliders for width and depth.
   byId("custom-bed").replaceChildren(...BED_SLIDERS.map(([field, id]) =>
     // Only visible for an own printer.
-    fieldSlider(field, { id, min: 50, max: 2000, step: 1 })));
+    fieldSlider(field, { id, ...bounds("bed_mm"), step: 1 })));
   renderOutlines();
   renderPrinters();
   // Choices that follow the language.

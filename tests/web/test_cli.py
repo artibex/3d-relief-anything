@@ -61,4 +61,4 @@ def test_wrong_options_are_refused():
     done = subprocess.run(
         [*command, "--out", "x", "--size", "5"], capture_output=True, text=True
     )
-    assert done.returncode == 2 and "20 to 1000" in done.stderr
+    assert done.returncode == 2 and "20 to 600" in done.stderr

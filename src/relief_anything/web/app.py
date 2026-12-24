@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles  # scripts and styles
 from starlette.exceptions import HTTPException  # 404 and friends
 
 from relief_anything.build import Backends, load_backend
-from relief_anything.contracts import ReliefError
+from relief_anything.contracts import LIMITS, ReliefError
 from relief_anything.web import routes_jobs, routes_subject, routes_uploads
 
 # Parts of the service that the factory connects.
@@ -85,7 +85,8 @@ def config(request: Request) -> dict:
         request: Current request.
 
     Returns:
-        Upload, pixel and storage limits, and whether subjects can be cut out.
+        Upload, pixel and storage limits, whether subjects can be cut out, and the
+        range of every setting.
     """
     services = services_of(request)
     settings = services.settings
@@ -94,6 +95,7 @@ def config(request: Request) -> dict:
         "max_upload_mb": settings.max_upload_mb,
         "max_pixels": settings.max_pixels,
         "retention_hours": settings.retention_hours,
+        "limits": dict(LIMITS),
     }
 
 
