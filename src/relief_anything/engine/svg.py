@@ -13,7 +13,7 @@ import resvg_py  # renderer
 
 from relief_anything.contracts import ReliefError  # expected failures
 from relief_anything.engine import settings  # limits
-from relief_anything.svg_scan import SvgRefused, scan_svg  # bounds before the tree
+from relief_anything.svg_scan import SvgRefusedError, scan_svg  # bounds before the tree
 
 SVG_NAMESPACE = "http://www.w3.org/2000/svg"  # default namespace
 XLINK_NAMESPACE = "http://www.w3.org/1999/xlink"  # old href attribute
@@ -76,7 +76,7 @@ def _refuse_hostile(data: bytes) -> None:
     """
     try:  # one streaming pass without building a tree
         scan_svg(data, settings.MAX_INPUT_PIXELS)
-    except SvgRefused as refusal:
+    except SvgRefusedError as refusal:
         too_large = refusal.reason in SIZE_REFUSALS
         code = "image_too_large" if too_large else "image_unreadable"
         raise ReliefError(code, f"SVG refused: {refusal.reason}") from None

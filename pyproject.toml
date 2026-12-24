@@ -55,9 +55,6 @@ max-statements = 50
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S603", "S607"]
-# Ratchet: exception names without the Error suffix, files of package web.
-"src/relief_anything/svg_scan.py" = ["N818"]
-"src/relief_anything/web/bodies.py" = ["N818"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

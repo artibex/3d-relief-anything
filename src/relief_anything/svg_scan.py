@@ -27,7 +27,7 @@ LINK_ATTRIBUTES = ("href", "src")  # attributes that can carry a data URL
 RASTER_DATA_URL = re.compile(r"data:image/(png|jpe?g|gif|webp)[;,]", re.I)
 
 
-class SvgRefused(Exception):
+class SvgRefusedError(Exception):
     """A document outside the bounds, with a reason the caller turns into a code."""
 
     def __init__(self, reason: str) -> None:
@@ -44,7 +44,7 @@ class SvgRefused(Exception):
         self.reason = reason
 
 
-class _RootFound(Exception):
+class _RootFoundError(Exception):
     """Stops the parser at the first element."""
 
 
@@ -64,7 +64,7 @@ def root_name(head: str, complete: bool) -> str | None:
     def stop_at(name: str) -> None:
         """Keep the name and leave. Args: name. Returns: never."""
         found.append(name)
-        raise _RootFound
+        raise _RootFoundError
 
     def on_doctype(name, _system_id, _public_id, has_subset) -> None:
         """Decide before a DTD subset is read. Args: doctype. Returns: nothing."""
@@ -77,7 +77,7 @@ def root_name(head: str, complete: bool) -> str | None:
     # Either handler ends the run long before a large document has been read.
     try:
         parser.Parse(head, complete)
-    except _RootFound:
+    except _RootFoundError:
         return found[0]
     except (expat.ExpatError, ValueError, LookupError):
         # Also for an encoding expat does not know.
@@ -95,7 +95,7 @@ def _embedded_pixels(reference: str) -> int:
         Width times height, 0 for an empty URL.
 
     Raises:
-        SvgRefused: The content cannot be measured or is a decompression bomb.
+        SvgRefusedError: The content cannot be measured or is a decompression bomb.
     """
     media_type, _, payload = reference.partition(",")
     # The renderer ignores a fragment and decodes percent signs first.
@@ -112,9 +112,9 @@ def _embedded_pixels(reference: str) -> int:
             width, height = picture.size
     except Image.DecompressionBombError:
         # Pillow refuses extreme headers before the sizes are compared.
-        raise SvgRefused("too_many_pixels") from None
+        raise SvgRefusedError("too_many_pixels") from None
     except (binascii.Error, OSError, ValueError, SyntaxError):
-        raise SvgRefused("broken") from None
+        raise SvgRefusedError("broken") from None
     return width * height
 
 
@@ -163,11 +163,11 @@ class _Scan:
         """
         # A plain external DOCTYPE is harmless, because it is never loaded.
         if has_subset:
-            raise SvgRefused("dtd")
+            raise SvgRefusedError("dtd")
 
     def on_skipped_entity(self, _name, _is_parameter) -> None:
         """Refuse entities only an unread DTD could define. Returns: never."""
-        raise SvgRefused("broken")
+        raise SvgRefusedError("broken")
 
     def on_start(self, name: str, attributes: dict[str, str]) -> None:
         """Count one element and look at its attributes.
@@ -183,9 +183,9 @@ class _Scan:
         self.depth += 1
         # Checked here, so the parse stops at the first element too many.
         if self.elements > MAX_ELEMENTS:
-            raise SvgRefused("too_many_elements")
+            raise SvgRefusedError("too_many_elements")
         if self.depth > MAX_DEPTH:
-            raise SvgRefused("too_deep")
+            raise SvgRefusedError("too_deep")
         # Children of a style element belong to its style sheet.
         if self.style_depth or _local_name(name).endswith("style"):
             self.style_depth += 1
@@ -212,7 +212,7 @@ class _Scan:
         # The sum counts, so many small pictures cannot add up unnoticed.
         self.pixels += _embedded_pixels(reference)
         if self.pixels > self.max_pixels:
-            raise SvgRefused("too_many_pixels")
+            raise SvgRefusedError("too_many_pixels")
 
     def on_end(self, _name: str) -> None:
         """Leave an element and hand over a finished style sheet.
@@ -257,7 +257,7 @@ def scan_svg(
         Nothing; exceptions of the visitors pass through.
 
     Raises:
-        SvgRefused: Broken XML or a bound is exceeded.
+        SvgRefusedError: Broken XML or a bound is exceeded.
     """
     scan = _Scan(max_pixels, visit_attribute, visit_style)
     # Namespaces are resolved as ElementTree does it in the engine.
@@ -273,4 +273,4 @@ def scan_svg(
     try:
         parser.Parse(document, True)
     except (expat.ExpatError, ValueError, LookupError):
-        raise SvgRefused("broken") from None
+        raise SvgRefusedError("broken") from None

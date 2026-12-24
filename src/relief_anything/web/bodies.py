@@ -62,7 +62,7 @@ class UploadSlots:
         self.taken += Counter()
 
 
-class SlowBody(ApiError):
+class SlowBodyError(ApiError):
     """The body stalled or trickles; the connection is closed with the answer."""
 
     def __init__(self) -> None:
@@ -85,7 +85,7 @@ def bounded_receive(receive, limit: int):
         limit: Largest accepted body in bytes.
 
     Returns:
-        Receiver that raises ApiError beyond the limit and SlowBody when the
+        Receiver that raises ApiError beyond the limit and SlowBodyError when the
         client stalls.
     """
     received = 0
@@ -111,7 +111,7 @@ def bounded_receive(receive, limit: int):
         try:
             message = await asyncio.wait_for(receive(), patience)
         except TimeoutError:
-            raise SlowBody from None
+            raise SlowBodyError from None
         # A disconnect carries no body and ends the watch as well.
         received += len(message.get("body", b""))
         complete = not message.get("more_body", False)

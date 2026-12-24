@@ -17,7 +17,7 @@ from relief_anything.runtime.settings import Settings  # size limits
 from relief_anything.svg_scan import (
     MAX_SVG_BYTES,
     SVG_ROOTS,
-    SvgRefused,
+    SvgRefusedError,
     root_name,
     scan_svg,
 )
@@ -181,7 +181,7 @@ def check_svg(content: bytes, max_pixels: int = Settings.max_pixels) -> None:
         raise ApiError("svg_external_reference")
     try:
         scan_svg(text, max_pixels, _check_attribute, _check_style)
-    except SvgRefused as refusal:
+    except SvgRefusedError as refusal:
         raise ApiError(CODE_BY_REFUSAL[refusal.reason]) from None
 
 
