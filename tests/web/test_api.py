@@ -520,7 +520,8 @@ def test_cleanup_by_age_and_size(tmp_path):
         filler = data / "uploads" / ("C" * 22)
         filler.mkdir()
         (filler / "big").write_bytes(bytes(2 * 1024 * 1024))
-        os.utime(filler, (time.time() - 60,) * 2)
+        # Past the minimum age that the size limit respects.
+        os.utime(filler, (time.time() - 3600,) * 2)
     # Restart with a 1 MB budget.
     with running_app(data, data_max_mb=1) as client:
         wait_until(lambda: not filler.exists(), 10)

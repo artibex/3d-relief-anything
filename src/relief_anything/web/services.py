@@ -20,6 +20,8 @@ from relief_anything.web.warm import PreviewPool
 
 MEGABYTE = 1024 * 1024  # bytes per megabyte
 SECONDS_PER_HOUR = 3600  # retention is set in hours
+# Nobody can push out what others made this recently by filling the folder.
+EVICTION_MIN_AGE_SECONDS = 15 * 60
 
 
 @dataclass
@@ -44,6 +46,7 @@ class Services:
             self.settings.retention_hours * SECONDS_PER_HOUR,
             self.settings.data_max_mb * MEGABYTE,
             self.jobs.active_folders() | self.subjects.active_folders(),
+            min_age_s=EVICTION_MIN_AGE_SECONDS,
         )
         self.jobs.forget_removed()
 
@@ -54,7 +57,8 @@ class Services:
             Nothing.
 
         Raises:
-            ApiError: storage_full when running jobs hold all the space.
+            ApiError: storage_full when running jobs or young results hold
+                all the space.
         """
         limit = self.settings.data_max_mb * MEGABYTE
         if self.storage.total_bytes() < limit:

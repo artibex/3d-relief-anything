@@ -188,6 +188,7 @@ class Storage:
         max_bytes: int,
         protected: set[Path],
         now: float | None = None,
+        min_age_s: float = 0,
     ) -> int:
         """Delete expired folders, then the oldest ones while too much is stored.
 
@@ -196,6 +197,7 @@ class Storage:
             max_bytes: Size limit of the data folder.
             protected: Folders of queued or running jobs.
             now: Current time, default the clock.
+            min_age_s: Younger folders are not removed to save space.
 
         Returns:
             Number of removed folders.
@@ -216,7 +218,9 @@ class Storage:
         removed = 0
         # Oldest first, so the size limit evicts what was used longest ago.
         for modified, folder in sorted(entries):
-            if now - modified <= max_age_s and total <= max_bytes:
+            age = now - modified
+            # Somebody may still want to fetch a young result.
+            if age <= max_age_s and (total <= max_bytes or age < min_age_s):
                 break
             total -= folder_size(folder)
             # Its bytes no longer count.
