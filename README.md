@@ -7,6 +7,16 @@ reliefs. A self-hosted web app in one container. The standard image works withou
 AI; an [optional second image](#photo-ai-optional) can cut out the subject of
 photos. No cloud, no calls to other servers. ([Deutsch](#deutsch))
 
+> ### ⚠️ Updating an installation that people open under a name?
+> If the address is something like `relief.example.org` (reverse proxy, own DNS
+> name), put `RELIEF_ALLOWED_HOSTS=relief.example.org` into `.env` **before** you
+> update. Without it the new version shows only "This address is not allowed yet".
+> IP addresses, `localhost`, names without a dot and `*.local` need nothing.
+>
+> **Vor dem Update:** Öffnen Sie die App unter einem Namen wie
+> `relief.example.org`, dann tragen Sie zuerst `RELIEF_ALLOWED_HOSTS` in `.env`
+> ein. Sonst erscheint danach nur „Diese Adresse ist noch nicht freigeschaltet“.
+
 ![The workspace: live 3D model, colours and download](docs/images/workspace.png)
 
 ## Quick start
@@ -195,7 +205,7 @@ Environment variables; with compose put them into a `.env` file next to
 | `RELIEF_PREVIEW_TIMEOUT_S` | `60` | longest preview |
 | `RELIEF_PREVIEW_MEMORY_MB` | `1536` | memory of one preview |
 | `RELIEF_RETENTION_HOURS` | `24` | uploads and results are deleted after this |
-| `RELIEF_DATA_MAX_MB` | `2048` | size of the data folder; the oldest go first, but not within 15 minutes (then uploads get 507) |
+| `RELIEF_DATA_MAX_MB` | `2048` | size of the data folder, see below the table |
 | `RELIEF_CLEANUP_INTERVAL_S` | `300` | how often old data is removed |
 | `RELIEF_RATE_PER_MINUTE` | `90` | changing requests per client (IPv6: per /64 network); live previews eight times, reading ten times as many |
 | `RELIEF_TRUSTED_PROXIES` | empty | addresses or networks whose `X-Forwarded-*` headers count |
@@ -204,6 +214,15 @@ Environment variables; with compose put them into a `.env` file next to
 | `RELIEF_PHOTO_AI_MODEL` | empty (photo AI image: `/opt/relief/models/birefnet-lite.onnx`) | model file of the photo AI; empty = off |
 | `RELIEF_PHOTO_AI_MEMORY_MB` | `7500` | free memory a cut-out needs; refused below that |
 | `RELIEF_PHOTO_AI_TIMEOUT_S` | `300` | longest cut-out |
+
+**When the data folder fills up.** One client address may keep half of
+`RELIEF_DATA_MAX_MB`; beyond that its own oldest uploads and results are deleted,
+and its newest one stays. When the whole folder is full, the oldest go first once
+they are 15 minutes old (before that uploads get 507). Age counts from creation,
+not from the last use; running builds are never deleted. Behind a container
+network all users may share one address and therefore one half: set
+`RELIEF_TRUSTED_PROXIES` to tell them apart. Who owns what is kept in memory only,
+so after a restart only the 15-minute rule applies to older data.
 
 Compose only: `RELIEF_PUBLISH_PORT` (`8000`), `RELIEF_MEMORY_LIMIT` (`4g`; with
 photo AI `12g`, room for the model, one build and the previews at once),
@@ -274,7 +293,7 @@ use the code:
 | `worker_crashed` | The program that computes ended unexpectedly, mostly for lack of memory. In the first published version detailed photos often aborted like this although memory was free; that is fixed. | `make update`. If it stays: choose a smaller size or fewer colours, set `RELIEF_WORKERS=1`, look at `make logs` and report the image as an issue. |
 | `busy` | More previews were asked for at once than the server computes. | Wait a few seconds; the page often asks again by itself. On a strong machine raise `RELIEF_PARALLEL_PREVIEWS` or `RELIEF_PREVIEW_QUEUE`. |
 | `queue_full` | Too many builds (or subject cut-outs) are waiting already. | Try again in a few minutes, or raise `RELIEF_QUEUE_LENGTH` for builds. |
-| `storage_full` | The data folder has reached `RELIEF_DATA_MAX_MB` and nothing in it may be deleted yet. | Wait for running builds, or raise `RELIEF_DATA_MAX_MB`. |
+| `storage_full` | The data folder has reached `RELIEF_DATA_MAX_MB` and nothing in it may be deleted yet. | Wait up to 15 minutes or for running builds, or raise `RELIEF_DATA_MAX_MB`. |
 | `server_restarted` | The server was restarted while your job ran: an update, a reboot, or the machine stopped the container. | Start the job again. If it happens often, look at `make logs` and give the container more memory (`RELIEF_MEMORY_LIMIT`). |
 | `rate_limited` | One client sent too many requests in a minute. Behind a proxy all users may count as one. | Wait a minute. Behind a proxy set `RELIEF_TRUSTED_PROXIES`, or raise `RELIEF_RATE_PER_MINUTE`. |
 | `unknown_host` | You opened the app under a name it does not allow yet. This protects it from foreign web pages. | Put the name into `.env`, for example `RELIEF_ALLOWED_HOSTS=relief.example.org`, then `make up`. IP addresses, `localhost`, names without a dot and `*.local` work without it. |

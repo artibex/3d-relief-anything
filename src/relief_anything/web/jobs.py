@@ -161,6 +161,7 @@ class JobManager:
         slug: str,
         request: ReliefRequest,
         notes: tuple[str, ...] = (),
+        owner: str = "",
     ) -> Job:
         """Queue a build of a stored image.
 
@@ -169,6 +170,7 @@ class JobManager:
             slug: Harmless image name.
             request: Choices of the user.
             notes: Warnings the finished job reports first.
+            owner: Budget key of the client, whose share the job counts to.
 
         Returns:
             The queued job.
@@ -182,7 +184,7 @@ class JobManager:
             self.preparing += 1
         # The copy runs outside the lock, so polling is never held up.
         try:
-            job = self._prepare(image_path, slug, request, notes)
+            job = self._prepare(image_path, slug, request, notes, owner)
         except BaseException:
             # Nothing was queued, so the place is free again.
             with self.changed:
@@ -195,6 +197,8 @@ class JobManager:
             self.queue.append(job)
             # One sleeping worker is enough for one job.
             self.changed.notify()
+        # From here on the queue protects the folder itself.
+        self.storage.release(job.folder)
         # Callers report the queued state.
         return job
 
@@ -204,6 +208,7 @@ class JobManager:
         slug: str,
         request: ReliefRequest,
         notes: tuple[str, ...],
+        owner: str,
     ) -> Job:
         """Fill the folder of a new job.
 
@@ -212,17 +217,20 @@ class JobManager:
             slug: Harmless image name.
             request: Choices of the user.
             notes: Warnings known before the build.
+            owner: Budget key of the client.
 
         Returns:
-            The job, not yet known to the queue.
+            The job, not yet known to the queue; its folder is held.
         """
-        job_id, folder = self.storage.create("jobs")
+        job_id, folder = self.storage.create("jobs", owner)
+        self.storage.hold(folder)
         # The copy keeps the job independent of the upload's lifetime.
         own_image = folder / f"input{image_path.suffix}"
         try:
             shutil.copyfile(image_path, own_image)
         except BaseException:
             # A folder without a job would only wait for the cleanup.
+            self.storage.release(folder)
             self.storage.remove(folder)
             raise
         # Only fixed names are used, never the user's file name.

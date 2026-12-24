@@ -12,7 +12,7 @@ from starlette.responses import RedirectResponse  # trailing slash
 
 from relief_anything.runtime.settings import Settings
 from relief_anything.units import MEGABYTE
-from relief_anything.web import bodies, security
+from relief_anything.web import bodies, host_page, security
 
 # Refusals in the shared shape and the server log.
 from relief_anything.web.errors import error_response
@@ -20,6 +20,7 @@ from relief_anything.web.log import LOG
 
 CLIENT_SCOPE_KEY = "relief.client"  # where the routes find the budget key
 LOGGED_HOST_LENGTH = 100  # enough to recognise a host name
+HOST_LINES_PER_MINUTE = 6  # refused names in the log, so nobody can flood it
 UPLOAD_RETRY_SECONDS = 5  # advice when every upload slot is taken
 JSON_BODY_LIMIT = 64 * 1024  # largest settings body
 FORM_OVERHEAD = 64 * 1024  # multipart framing around the image
@@ -51,6 +52,8 @@ class GuardMiddleware:
         self.allowed_hosts = (*settings.allowed_hosts, *filter(None, origin_hosts))
         self.changes = security.RateLimiter(settings.rate_per_minute)
         self.slots = bodies.UploadSlots()  # uploads in progress
+        # One budget for all refused names, whoever sends them.
+        self.host_lines = security.RateLimiter(HOST_LINES_PER_MINUTE)
         # Separate budgets for changes, live previews and status polls.
         self.live = security.RateLimiter(settings.rate_per_minute * LIVE_FACTOR)
         self.reads = security.RateLimiter(settings.rate_per_minute * READ_FACTOR)
@@ -154,21 +157,54 @@ class GuardMiddleware:
             scope: Connection data.
 
         Returns:
-            421 response that names the setting, or None to continue.
+            421 answer that names the setting, a page for a browser and JSON
+            for the API, or None to continue.
         """
         peer = (scope.get("client") or ("unknown", 0))[0]
         headers = Headers(scope=scope)
         trusted = self.settings.trusted_proxies
+        # One unknown name among all the claimed ones is enough to refuse.
         for host in security.claimed_hosts(peer, headers, trusted):
             if not security.is_known_host(host, self.allowed_hosts):
-                # Cut and quoted: the name is whatever the client sent.
-                LOG.warning(
-                    "refused unknown host %r; see %s",
-                    host[:LOGGED_HOST_LENGTH],
-                    security.HOSTS_SETTING,
-                )
+                self._log_refused_host(host)
+                # A person gets sentences, a program gets the code.
+                if self._is_page_request(scope, headers):
+                    return host_page.response()
                 return error_response("unknown_host", field=security.HOSTS_SETTING)
         return None
+
+    def _is_page_request(self, scope, headers: Headers) -> bool:
+        """Tell whether a person opened an address in a browser.
+
+        Args:
+            scope: Connection data with the sub path still in place.
+            headers: Request headers.
+
+        Returns:
+            True when HTML is wanted outside the API.
+        """
+        # Programs that call the API keep their JSON, whatever they accept.
+        path = scope["path"].removeprefix(self.settings.root_path)
+        return "text/html" in headers.get("accept", "") and not path.startswith("/api/")
+
+    def _log_refused_host(self, host: str) -> None:
+        """Tell the operator about a refused name, a few times a minute.
+
+        Args:
+            host: Name the client sent.
+
+        Returns:
+            Nothing.
+        """
+        # A request costs nothing, so each one must not cost a line of the log.
+        if self.host_lines.retry_after("refused hosts"):
+            return
+        # Cut and quoted: the name is whatever the client sent.
+        LOG.warning(
+            "refused unknown host %r; see %s",
+            host[:LOGGED_HOST_LENGTH],
+            security.HOSTS_SETTING,
+        )
 
     def _route(self, scope) -> RedirectResponse | None:
         """Remove the sub path from the request path.

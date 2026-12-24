@@ -107,14 +107,29 @@ rebinding. IP addresses, `localhost`, `*.localhost`, `*.local` and names without
 a dot always work; other names need `RELIEF_ALLOWED_HOSTS` (or are the host of an
 entry in `RELIEF_ALLOWED_ORIGINS`). From a trusted proxy both the `Host` and the
 `X-Forwarded-Host` header must be known. Else the answer is 421
-`{"error": {"code": "unknown_host", "field": "RELIEF_ALLOWED_HOSTS"}}`.
+`{"error": {"code": "unknown_host", "field": "RELIEF_ALLOWED_HOSTS"}}`. A request
+outside `/api/` that accepts `text/html` gets a small page in German and English
+instead, with the same status.
+
+## Storage
+
+Uploads and jobs share `RELIEF_DATA_MAX_MB`. One client (IPv4 address or IPv6
+/64) may keep half of it: beyond that its own oldest folders are removed, however
+young; its newest folder stays. When the whole folder is full, the oldest folders
+of anybody go once they are 15 minutes old, else the answer is 507
+`storage_full`. Age counts from creation; `RELIEF_RETENTION_HOURS` still counts
+from the last use. Queued and running jobs are never removed. A removed upload or
+job answers 404. Owners are not written to disk, so folders from before a restart
+have none.
 
 ## Request bodies
 
 At most 8 uploads run at once, 4 per client address; one more gets 503 `busy`
 with `Retry-After`. A body that pauses for 30 s, or after 30 s averages less than
-16 KiB/s, is dropped with 408 `busy` and the connection is closed. A slow but
-steady line is fine: 20 MB may take about 22 minutes.
+16 KiB/s, is dropped with 408 `busy` and the connection is closed. The whole body
+also has a total time: 30 s plus the largest allowed body at 100 kB/s, which is
+4 minutes with the default 20 MB. A slow but steady line is fine: at 1 Mbit/s
+20 MB need less than 3 minutes. The total grows with `RELIEF_MAX_UPLOAD_MB`.
 
 ## Errors
 

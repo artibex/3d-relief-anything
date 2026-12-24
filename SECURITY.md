@@ -21,4 +21,4 @@ Only the latest release is supported. Update with `make update`.
   internet without one.
 * Whoever can use the app can upload pictures and use processor time and memory.
   Whoever knows the random id of a job can fetch its files until they are
-  deleted.
+  deleted. A full data folder removes the oldest ones early (see `RELIEF_DATA_MAX_MB`).
