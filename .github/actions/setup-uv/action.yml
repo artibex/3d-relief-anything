@@ -1,0 +1,17 @@
+# One place for the uv version: the pinned image of the Dockerfile.
+name: Set up uv
+description: Install the uv version that also builds the container image.
+
+runs:
+  using: composite
+  steps:
+    - id: dockerfile
+      shell: bash
+      # An empty result must fail instead of installing the newest uv.
+      run: |
+        version=$(sed -nE 's/^ARG UV_IMAGE=.*:([0-9.]+)@sha256:.*/\1/p' Dockerfile)
+        [[ -n $version ]] || { echo "no uv version in the Dockerfile" >&2; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: ${{ steps.dockerfile.outputs.version }}

@@ -11,16 +11,28 @@ permissions:
   contents: read
 
 jobs:
-  # ruff, the coding rules and the test suite.
+  # ruff, the coding rules, the other linters and the test suite.
   quality:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.14.0"
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
       - run: make setup qa test
+
+  # The written files sliced by a real PrusaSlicer in its pinned container.
+  slicer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+      # Bambu Studio is not available here; the summary names what did not run.
+      - run: make setup slicer-test
 
   # The interface in a real browser: keyboard only, contrast, console errors.
   browser:
@@ -28,11 +40,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.14.0"
-      - run: make setup
-      - run: uv run --with playwright==1.63.0 playwright install --with-deps chromium
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv
+      - run: make setup ui-browser BROWSER_DEPS=--with-deps
       - run: make ui-check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -59,6 +70,9 @@ jobs:
       PHOTO_AI: ${{ matrix.photo_ai }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make compose-check ENGINE=docker
       - run: make image ENGINE=docker SECURITY_REFRESH="${GITHUB_RUN_ID}"
       - run: make smoke ENGINE=docker
       # The commands of the quick start with the image built above.
