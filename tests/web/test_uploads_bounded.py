@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio  # drive the application directly
+import contextlib  # the cancelled request
 import json  # error bodies
 from pathlib import Path  # data folder
 
@@ -9,8 +10,8 @@ import pytest  # fixtures and parameters
 
 from relief_anything.runtime.settings import Settings
 
-# The module under test and the application around it.
-from relief_anything.web import bodies
+# The modules under test and the application around them.
+from relief_anything.web import bodies, routes_uploads
 from relief_anything.web.app import create_app
 
 from .conftest import FAKES
@@ -19,6 +20,7 @@ STUCK_SECONDS = 20  # only a missing time limit lets a test reach this
 FIRST_PIECE = (
     b'--x\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\n\r\n'
 )
+COMPLETE_FORM = FIRST_PIECE + b"\r\n--x--\r\n"  # read to the end, but no picture
 
 
 class Upload:
@@ -167,7 +169,6 @@ def test_simultaneous_uploads_are_bounded(tmp_path, clients, refused, welcome):
     async def scenario():
         """Fill the slots, probe, and finish. Returns: the answers."""
         app = application(tmp_path / "data")
-        complete = FIRST_PIECE + b"\r\n--x--\r\n"
         open_uploads = [Upload(app, client) for client in clients]
         # Let every request reach its first read.
         await asyncio.sleep(0.2)
@@ -176,15 +177,15 @@ def test_simultaneous_uploads_are_bounded(tmp_path, clients, refused, welcome):
         # Another address still gets a slot while the server has one.
         if welcome:
             last = Upload(app, welcome)
-            last.feed(complete, more=False)
+            last.feed(COMPLETE_FORM, more=False)
             other = await last.answer()
         # Finishing the open uploads frees their slots.
         for upload in open_uploads:
-            upload.feed(complete, more=False)
+            upload.feed(COMPLETE_FORM, more=False)
             await upload.answer()
         # The refused address now gets in.
         again = Upload(app, refused)
-        again.feed(complete, more=False)
+        again.feed(COMPLETE_FORM, more=False)
         # All three answers are judged outside.
         return extra, other, await again.answer()
 
@@ -193,3 +194,81 @@ def test_simultaneous_uploads_are_bounded(tmp_path, clients, refused, welcome):
     # 415: the body was read, it just holds no picture.
     assert other is None or other[0] == 415
     assert again[0] == 415
+
+
+async def places_usable(app) -> int:
+    """Count how many of all places two fresh uploaders get.
+
+    Args:
+        app: Application.
+
+    Returns:
+        Uploads that were admitted and waited for their body.
+    """
+    uploads = [
+        Upload(app, f"10.0.0.{1 + number // bodies.UPLOADS_PER_CLIENT}")
+        for number in range(bodies.MAX_UPLOADS)
+    ]
+    # A refused upload is answered before the body; an admitted one waits.
+    await asyncio.sleep(0.2)
+    admitted = sum(not upload.task.done() for upload in uploads)
+    # The body ends every request that still waits for it.
+    for upload in uploads:
+        upload.feed(COMPLETE_FORM, more=False)
+        await upload.answer()
+    return admitted
+
+
+async def failing_upload(app) -> None:
+    """Send a whole body to a route that breaks. Args: app. Returns: nothing."""
+    upload = Upload(app, "10.0.0.1")
+    upload.feed(COMPLETE_FORM, more=False)
+    assert (await upload.answer())[0] == 500
+
+
+async def disconnected_upload(app) -> None:
+    """Leave in the middle of the body. Args: app. Returns: nothing."""
+    upload = Upload(app, "10.0.0.1")
+    upload.feed(FIRST_PIECE)
+    upload.pieces.put_nowait({"type": "http.disconnect"})
+    # The answer goes nowhere; only the end of the request matters.
+    await asyncio.wait_for(upload.task, STUCK_SECONDS)
+
+
+async def cancelled_upload(app) -> None:
+    """Have the server give up a request. Args: app. Returns: nothing."""
+    upload = Upload(app, "10.0.0.1")
+    upload.feed(FIRST_PIECE)
+    await asyncio.sleep(0.05)
+    upload.task.cancel()
+    # The cancellation is the expected end.
+    with contextlib.suppress(asyncio.CancelledError):
+        await upload.task
+
+
+@pytest.mark.parametrize(
+    "ending", [failing_upload, disconnected_upload, cancelled_upload]
+)
+def test_an_upload_frees_its_place_however_it_ends(tmp_path, monkeypatch, ending):
+    """A broken route, a lost client or a cancelled request keep no place."""
+
+    def full_disk(*_args):
+        """Break like a full disk does. Returns: never."""
+        raise OSError(28, "No space left on device")
+
+    async def scenario() -> int:
+        """End more uploads badly than one client has places.
+
+        Returns:
+            Places that can still be used.
+        """
+        app = application(tmp_path / "data")
+        with monkeypatch.context() as broken:
+            if ending is failing_upload:
+                broken.setattr(routes_uploads, "store_upload", full_disk)
+            # One more than one address may hold at once.
+            for _ in range(bodies.UPLOADS_PER_CLIENT + 1):
+                await ending(app)
+        return await places_usable(app)
+
+    assert asyncio.run(scenario()) == bodies.MAX_UPLOADS
