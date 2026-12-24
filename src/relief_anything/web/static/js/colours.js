@@ -41,8 +41,10 @@ function toHsl([red, green, blue]) {
 // Hue names with shade words: below "dark" or above "pale" lightness another word.
 const SHADES = {
   red: { dark: [0.3, "dark_red"], pale: [0.7, "pink"] },
+  // Dark orange and gold look brown.
   orange: { dark: [0.35, "brown"] },
   gold: { dark: [0.35, "brown"] },
+  // Dirty yellow reads as olive.
   yellow: { dark: [0.35, "olive"] },
   olive: { dark: [0.35, "olive"] },
   // Three clearly different greens and blues, both common in logos.
@@ -54,6 +56,7 @@ const SHADES = {
 // The word of a hue at this lightness.
 function shaded(name, light) {
   const { dark, pale } = SHADES[name] ?? {};
+  // Hues without an entry keep their name at every lightness.
   if (dark && light < dark[0]) return dark[1];
   return pale && light > pale[0] ? pale[1] : name;
 }
