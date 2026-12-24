@@ -113,8 +113,10 @@ entry in `RELIEF_ALLOWED_ORIGINS`). From a trusted proxy both the `Host` and the
 
 At most 8 uploads run at once, 4 per client address; one more gets 503 `busy`
 with `Retry-After`. A body that pauses for 30 s, or after 30 s averages less than
-16 KiB/s, is dropped with 408 `busy` and the connection is closed. A slow but
-steady line is fine: 20 MB may take about 22 minutes.
+16 KiB/s, is dropped with 408 `busy` and the connection is closed. The whole body
+also has a total time: 30 s plus the largest allowed body at 100 kB/s, which is
+4 minutes with the default 20 MB. A slow but steady line is fine: at 1 Mbit/s
+20 MB need less than 3 minutes. The total grows with `RELIEF_MAX_UPLOAD_MB`.
 
 ## Errors
 

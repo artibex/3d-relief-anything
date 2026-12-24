@@ -16,7 +16,10 @@ UPLOADS_PER_CLIENT = 4  # one address cannot take every slot
 # A phone on a poor line keeps sending; only silence and trickling are cut off.
 IDLE_SECONDS = 30.0  # longest pause between two pieces of a body
 GRACE_SECONDS = 30.0  # before the average speed is judged
-MIN_BYTES_PER_SECOND = 16 * 1024  # 128 kbit/s: 20 MB then take up to 22 minutes
+MIN_BYTES_PER_SECOND = 16 * 1024  # 128 kbit/s; a slower line is given up early
+# The largest body at this speed sets the total time: 20 MB get 30 + 210 = 240 s,
+# and a 1 Mbit/s line (125,000 bytes per second) needs only 168 s of them.
+FULL_BODY_BYTES_PER_SECOND = 100_000
 TOO_SLOW_STATUS = 408  # request timeout
 
 
@@ -77,8 +80,13 @@ class SlowBodyError(ApiError):
         self.headers = {"connection": "close"}
 
 
+def loop_time() -> float:
+    """Read the clock of the event loop. Returns: seconds."""
+    return asyncio.get_running_loop().time()
+
+
 def bounded_receive(receive, limit: int):
-    """Watch the size and speed of a body, because no header can be trusted.
+    """Watch size, speed and duration of a body; no header can be trusted.
 
     Args:
         receive: Original ASGI receiver.
@@ -86,11 +94,13 @@ def bounded_receive(receive, limit: int):
 
     Returns:
         Receiver that raises ApiError beyond the limit and SlowBodyError when the
-        client stalls.
+        client stalls or takes too long altogether.
     """
     received = 0
     started = None  # loop time of the first read
     complete = False
+    # Without it, a few steady trickles would hold the places for a long time.
+    longest = GRACE_SECONDS + limit / FULL_BODY_BYTES_PER_SECOND
 
     async def receive_bounded():
         """Pass one message on while the body stays in bounds.
@@ -102,10 +112,14 @@ def bounded_receive(receive, limit: int):
         if complete:
             # Only the disconnect can follow, and it may take any time.
             return await receive()
-        now = asyncio.get_running_loop().time()
+        now = loop_time()
         started = now if started is None else started
-        # Every received byte buys time at the minimum speed.
-        deadline = started + GRACE_SECONDS + received / MIN_BYTES_PER_SECOND
+        # Checked first: data that is waiting already would pass any patience.
+        if now >= started + longest:
+            raise SlowBodyError
+        # Every received byte buys time at the minimum speed, up to the total.
+        earned = GRACE_SECONDS + received / MIN_BYTES_PER_SECOND
+        deadline = started + min(earned, longest)
         patience = max(0.0, min(IDLE_SECONDS, deadline - now))
         # Cancelling the server's receive is safe; nothing is read ahead.
         try:

@@ -9,10 +9,12 @@ from pathlib import Path  # data folder
 import pytest  # fixtures and parameters
 
 from relief_anything.runtime.settings import Settings
+from relief_anything.units import MEGABYTE
 
 # The modules under test and the application around them.
 from relief_anything.web import bodies, routes_uploads
 from relief_anything.web.app import create_app
+from relief_anything.web.middleware import FORM_OVERHEAD
 
 from .conftest import FAKES
 
@@ -151,6 +153,72 @@ def test_a_slow_but_steady_body_arrives(tmp_path, monkeypatch):
 
     # The whole body was read; zeros are no picture.
     assert asyncio.run(scenario())[:2] == (415, "unsupported_type")
+
+
+def test_a_steady_body_without_an_end_is_dropped(tmp_path, monkeypatch):
+    """Above the minimum speed an upload still has a total time."""
+    monkeypatch.setattr(bodies, "IDLE_SECONDS", 5.0)
+    monkeypatch.setattr(bodies, "GRACE_SECONDS", 0.5)
+    monkeypatch.setattr(bodies, "MIN_BYTES_PER_SECOND", 1)
+    # The total is then little more than the half second of grace.
+    monkeypatch.setattr(bodies, "FULL_BODY_BYTES_PER_SECOND", 10**12)
+
+    async def scenario():
+        """Send 4 KB every 50 ms and never finish. Returns: the answer."""
+        upload = Upload(application(tmp_path / "data"))
+        upload.feed(FIRST_PIECE)
+        # Only the total time can end this request before the test gives up.
+        for _ in range(STUCK_SECONDS * 20):
+            if upload.task.done():
+                break
+            upload.feed(bytes(4096))
+            await asyncio.sleep(0.05)
+        return await upload.answer()
+
+    status, code, headers = asyncio.run(scenario())
+    assert (status, code, headers["connection"]) == (408, "busy", "close")
+
+
+DEFAULT_BODY = 20 * MEGABYTE + FORM_OVERHEAD  # largest upload request by default
+
+
+@pytest.mark.parametrize(
+    ("bytes_per_second", "seconds", "arrives"),
+    [
+        # 1 Mbit/s: the whole body is there well inside the total time.
+        (125_000, 169, True),
+        # Just above the minimum speed: ended at the total time, not after 21 min.
+        (17 * 1024, 241, False),
+    ],
+    ids=["1 Mbit/s", "trickle"],
+)
+def test_the_total_time_fits_a_slow_line(
+    monkeypatch, bytes_per_second, seconds, arrives
+):
+    """20 MB at 1 Mbit/s arrive; a holder of places is cut off after 4 minutes."""
+    clock = [0.0]  # simulated seconds
+    sent = [0]
+    monkeypatch.setattr(bodies, "loop_time", lambda: clock[0])
+
+    async def piece():
+        """Deliver one second of the line. Returns: the ASGI message."""
+        clock[0] += 1.0
+        size = min(bytes_per_second, DEFAULT_BODY - sent[0])
+        sent[0] += size
+        more = sent[0] < DEFAULT_BODY
+        return {"type": "http.request", "body": bytes(size), "more_body": more}
+
+    async def read_all() -> bool:
+        """Read the body to its end. Returns: False when it was cut off."""
+        receive = bodies.bounded_receive(piece, DEFAULT_BODY)
+        try:
+            while (await receive())["more_body"]:
+                pass
+        except bodies.SlowBodyError:
+            return False
+        return True
+
+    assert (asyncio.run(read_all()), clock[0]) == (arrives, seconds)
 
 
 @pytest.mark.parametrize(
