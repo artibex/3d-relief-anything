@@ -19,8 +19,6 @@ NESTING: dict[str, tuple[int, str]] = {
         4, "package web rewrites the SVG checks"),
     "tests/web/test_surface.py::test_uploads_do_not_mix": (
         4, "package web: threads inside the test"),
-    "tests/web/ui_check.py::main": (
-        5, "package ui: browser walk in nested contexts"),
 }
 
 # (file, rule, function or "") -> (value or count it had, reason). See
