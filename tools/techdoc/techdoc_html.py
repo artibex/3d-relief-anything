@@ -44,11 +44,13 @@ header a.active{{color:{bar_active};font-weight:700}}
 main{{padding:8px 24px 48px;max-width:70rem}}
 a{{color:{link};text-underline-offset:3px}}
 h1{{font-size:2rem}}h2{{font-size:1.5rem;margin-top:2em}}h3{{font-size:1.2rem}}
+h1,h2,h3,p,li{{overflow-wrap:anywhere}}
 table{{border-collapse:collapse;display:block;overflow-x:auto;margin:12px 0}}
 th,td{{border:1px solid {soft};padding:8px 12px;text-align:left;vertical-align:top}}
 th{{background:{panel}}}
 code,pre{{font-family:ui-monospace,monospace;font-size:0.95em;background:{panel}}}
 code{{padding:1px 4px;overflow-wrap:anywhere}}
+td code{{overflow-wrap:normal}}
 pre{{padding:12px 16px;white-space:pre-wrap;overflow-wrap:anywhere}}
 .soft{{color:{soft}}}
 """.format(**COLOURS)
