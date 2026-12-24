@@ -31,8 +31,9 @@ SVG_NAMESPACE = "http://www.w3.org/2000/svg"  # default namespace
 XLINK_NAMESPACE = "http://www.w3.org/1999/xlink"  # old href attribute
 # Start of a CSS reference; searching needs no lower case copy of the value.
 CSS_URL_CALL = re.compile(r"url\(", re.I)
-# CSS may only point at elements of the same document.
-FOREIGN_CSS_URL = re.compile(r"url\(\s*['\"]?(?!#)[^)]*\)", re.I)
+# CSS may only point at elements of the same document; "*+" and "?+" never backtrack,
+# so neither a blank nor a quote can hide the "#" of a local reference.
+FOREIGN_CSS_URL = re.compile(r"url\(\s*+(?:['\"]\s*+)?+(?!#)[^)]*\)", re.I)
 # Reasons of the scanner that mean "too large"; all others are unreadable files.
 SIZE_REFUSALS = ("too_many_elements", "too_many_pixels", "too_complex")
 
