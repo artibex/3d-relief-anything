@@ -6,6 +6,7 @@ server's disk or the network.
 """
 import gzip  # .svgz uploads
 import io  # bounded decompression
+import math  # refuse sizes that are not finite
 import re  # references in CSS
 import xml.etree.ElementTree as ElementTree  # sanitising pass
 from types import SimpleNamespace  # parser target without a comment method
@@ -157,6 +158,23 @@ def _length_px(text: str | None) -> float | None:
     return value if 0 < value < 1e7 else None
 
 
+def _numbers_among(texts: list[str]) -> list[float]:
+    """The texts that are numbers. Args: texts. Returns: their values."""
+    numbers = []
+    for text in texts:  # other words are the renderer's business
+        try:  # "nan" and "inf" count as numbers here
+            numbers.append(float(text))
+        except ValueError:  # not a number at all
+            continue
+    return numbers
+
+
+def _require_finite(*sizes: float) -> None:
+    """Refuse numbers no drawing has. Args: sizes. Returns: None, or raises."""
+    if not all(math.isfinite(size) for size in sizes):
+        raise ReliefError("image_unreadable", "SVG size is not finite")
+
+
 def _size_to_raster(root: ElementTree.Element) -> tuple[int, int]:
     """Set the root size so the long side has the raster resolution.
 
@@ -175,6 +193,7 @@ def _size_to_raster(root: ElementTree.Element) -> tuple[int, int]:
             box_width, box_height = float(box[2]), float(box[3])
         except ValueError as error:
             raise ReliefError("image_unreadable", "bad viewBox") from error
+        _require_finite(box_width, box_height, *_numbers_among(box[:2]))
         if box_width <= 0 or box_height <= 0:  # nothing to show
             raise ReliefError("image_unreadable", "empty viewBox")
         width = width or (height * box_width / box_height if height else None)
@@ -185,6 +204,8 @@ def _size_to_raster(root: ElementTree.Element) -> tuple[int, int]:
     if len(box) != 4:  # keep the drawing when the size is changed
         root.set("viewBox", f"0 0 {width} {height}")
     scale = settings.SVG_RASTER_PX / max(width, height)  # long side fits
+    # Extreme ratios overflow here, although every written number was finite.
+    _require_finite(width, height, scale)
     pixels = (round(width * scale), round(height * scale))
     if min(pixels) < settings.MIN_INPUT_PX:  # extreme strip
         raise ReliefError("image_too_small", "SVG is too narrow")
