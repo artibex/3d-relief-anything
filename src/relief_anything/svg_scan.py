@@ -1,7 +1,7 @@
 """Bounded streaming parse of untrusted SVG, shared by upload check and engine.
 
-Usage: ``scan_svg(document, max_pixels)``. No tree is built, a DTD subset is refused
-and nothing outside the document is loaded. This module needs no numeric library.
+Usage: ``scan_svg(document, max_pixels)``. No tree is built, no name is expanded, a
+DTD subset is refused and nothing is loaded. This module needs no numeric library.
 """
 from __future__ import annotations
 
@@ -9,22 +9,46 @@ import base64  # embedded pictures
 import binascii  # broken base64
 import io  # picture headers from memory
 import re  # which data URLs are pictures
+import struct  # size fields of a PNG
 from collections.abc import Callable  # visitor callbacks
 from urllib.parse import unquote_to_bytes  # percent encoding of data URLs
 from xml.parsers import expat  # streaming XML parser
 
 from PIL import Image  # picture headers
 
+from relief_anything.svg_names import (  # namespaces without expansion
+    ExpandedNamesError,
+    NamespaceScope,
+    declared_prefix,
+)
 from relief_anything.units import MEGABYTE  # bytes per megabyte
 
 MAX_SVG_BYTES = 5 * MEGABYTE  # for the upload check and, through it, the engine
 MAX_ELEMENTS = 200_000  # far above real drawings, small enough for a tree
 MAX_DEPTH = 256  # deeper trees overflow recursive serialisers
+MAX_ATTRIBUTES = 500_000  # of all elements; each one costs memory in the tree
+# Real files have a few dozen; the renderer compares each with all before it.
+MAX_ELEMENT_ATTRIBUTES = 1_000
+# ">" and '"' grow when written; with 4 bytes per character that fills memory.
+MAX_WIDE_GROWING = 500_000
 SVG_ROOTS = ("svg", "svg:svg")  # accepted names of the root element
-EMBEDDED_FORMATS = ("PNG", "JPEG", "WEBP", "GIF")  # what the renderer decodes
+PILLOW_FORMATS = ("JPEG", "WEBP", "GIF")  # PNG sizes are read directly
+PERCENT_BLOCK = 64 * 1024  # bytes of a data URL that are decoded at once
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"  # first bytes of every PNG
+PNG_HEADER = b"\x00\x00\x00\x0dIHDR"  # length and name of the chunk that follows
 LINK_ATTRIBUTES = ("href", "src")  # attributes that can carry a data URL
-# Data URLs the engine hands to the renderer (its SAFE_DATA_URI).
-RASTER_DATA_URL = re.compile(r"data:image/(png|jpe?g|gif|webp)[;,]", re.I)
+# The one list of picture types that may be embedded; nested SVG could link out.
+PICTURE_TYPES = r"data:image/(?:png|jpe?g|gif|webp)"
+EMBEDDED_PICTURE = re.compile(PICTURE_TYPES, re.I | re.A)  # allowed link target
+# What is measured here and handed to the renderer by the engine.
+RASTER_DATA_URL = re.compile(PICTURE_TYPES + r"[;,]", re.I | re.A)
+# A start tag with too many attributes, found before expat builds them all: that
+# one step holds the interpreter lock for so long that no request gets through.
+CROWDED_TAG = re.compile(
+    r"<[^\s/<>!?]++"
+    r"""(?>\s++[^\s=/<>"']++\s*+=\s*+(?>"[^<"]*+"|'[^<']*+'))"""
+    f"{{{MAX_ELEMENT_ATTRIBUTES + 1}}}"
+)
 
 
 class SvgRefusedError(Exception):
@@ -34,8 +58,8 @@ class SvgRefusedError(Exception):
         """Remember why.
 
         Args:
-            reason: "broken", "dtd", "too_deep", "too_many_elements" or
-                "too_many_pixels".
+            reason: "broken", "dtd", "too_deep", "too_many_elements",
+                "too_many_pixels" or "too_complex".
 
         Returns:
             Nothing.
@@ -74,6 +98,9 @@ def root_name(head: str, complete: bool) -> str | None:
     parser = expat.ParserCreate()  # without namespaces: names stay as written
     parser.StartDoctypeDeclHandler = on_doctype
     parser.StartElementHandler = lambda name, _attributes: stop_at(name)
+    # The caller then judges by the text; the scan refuses the document anyway.
+    if CROWDED_TAG.search(head):
+        return None
     # Either handler ends the run long before a large document has been read.
     try:
         parser.Parse(head, complete)
@@ -83,6 +110,59 @@ def root_name(head: str, complete: bool) -> str | None:
         # Also for an encoding expat does not know.
         return None
     return None
+
+
+def _percent_decoded(encoded: bytes) -> bytes | bytearray:
+    """Resolve percent escapes block by block.
+
+    Args:
+        encoded: Payload of a data URL.
+
+    Returns:
+        The bytes it stands for; one single call would make an object per escape.
+    """
+    # Without an escape there is nothing to do and nothing to copy.
+    if b"%" not in encoded:
+        return encoded
+    decoded = bytearray()
+    start = 0
+    # Blocks keep the number of temporary objects small.
+    while start < len(encoded):
+        end = start + PERCENT_BLOCK
+        # An escape that crosses the border belongs to the next block.
+        escape = encoded.rfind(b"%", end - 2, end)
+        if escape >= 0:
+            end = escape
+        decoded += unquote_to_bytes(encoded[start:end])
+        # The next block starts where this one was cut.
+        start = end
+    return decoded
+
+
+def _picture_size(content: bytes | bytearray) -> tuple[int, int]:
+    """Read width and height from the header of a picture.
+
+    Args:
+        content: Picture file.
+
+    Returns:
+        (width, height).
+
+    Raises:
+        ValueError, OSError, SyntaxError: No header the renderer could use.
+    """
+    if not content.startswith(PNG_SIGNATURE):
+        # Opening reads the header only, never the pixels.
+        with Image.open(io.BytesIO(content), formats=PILLOW_FORMATS) as picture:
+            return picture.size
+    # Pillow would also unpack every text chunk: megabytes from a few bytes.
+    if content[8:16] != PNG_HEADER or len(content) < 24:
+        raise ValueError("PNG without header")
+    width, height = struct.unpack(">II", content[16:24])
+    # The renderer draws nothing of an empty picture.
+    if not width or not height:
+        raise ValueError("empty PNG")
+    return width, height
 
 
 def _embedded_pixels(reference: str) -> int:
@@ -98,18 +178,17 @@ def _embedded_pixels(reference: str) -> int:
         SvgRefusedError: The content cannot be measured or is a decompression bomb.
     """
     media_type, _, payload = reference.partition(",")
-    # The renderer ignores a fragment and decodes percent signs first.
-    content = unquote_to_bytes(payload.split("#", 1)[0])
     try:
+        # The renderer ignores a fragment and decodes percent signs first.
+        content = _percent_decoded(payload.split("#", 1)[0].encode("utf-8"))
         if media_type.rstrip().lower().endswith("base64"):
             # Editors wrap the text and may leave out the padding.
-            packed = b"".join(content.split())
+            packed = content.translate(None, b" \t\r\n\x0b\x0c")
             content = base64.b64decode(packed + b"=" * (-len(packed) % 4))
+        # An empty URL holds no pixels.
         if not content:
             return 0
-        # Opening reads the header only, never the pixels.
-        with Image.open(io.BytesIO(content), formats=EMBEDDED_FORMATS) as picture:
-            width, height = picture.size
+        width, height = _picture_size(content)
     except Image.DecompressionBombError:
         # Pillow refuses extreme headers before the sizes are compared.
         raise SvgRefusedError("too_many_pixels") from None
@@ -119,8 +198,8 @@ def _embedded_pixels(reference: str) -> int:
 
 
 def _local_name(name: str) -> str:
-    """Drop the namespace of an expat name. Args: name. Returns: local part."""
-    return name.rsplit("}", 1)[-1]
+    """Drop the prefix of a name. Args: name. Returns: local part."""
+    return name.rpartition(":")[2]
 
 
 class _Scan:
@@ -147,8 +226,12 @@ class _Scan:
         self.visit_style = visit_style
         # Totals that the bounds apply to.
         self.elements = 0
+        self.attributes = 0
         self.depth = 0
         self.pixels = 0
+        self.growing = 0  # characters that get longer when written
+        self.wide = False  # some text takes more than one byte per Latin letter
+        self.names = NamespaceScope()  # prefixes in force
         self.style_depth = 0  # above 0 inside a style element
         self.style = io.StringIO()  # its text so far
 
@@ -169,12 +252,12 @@ class _Scan:
         """Refuse entities only an unread DTD could define. Returns: never."""
         raise SvgRefusedError("broken")
 
-    def on_start(self, name: str, attributes: dict[str, str]) -> None:
+    def on_start(self, name: str, attributes: list[str]) -> None:
         """Count one element and look at its attributes.
 
         Args:
-            name: Namespace and local name.
-            attributes: Attribute values.
+            name: Name as written.
+            attributes: Names and values in turn.
 
         Returns:
             Nothing.
@@ -186,16 +269,46 @@ class _Scan:
             raise SvgRefusedError("too_many_elements")
         if self.depth > MAX_DEPTH:
             raise SvgRefusedError("too_deep")
+        # Expat hands names and values over in turn.
+        names, values = attributes[0::2], attributes[1::2]
+        self.attributes += len(names)
+        # Checked before any attribute is looked at.
+        crowded = len(names) > MAX_ELEMENT_ATTRIBUTES
+        if crowded or self.attributes > MAX_ATTRIBUTES:
+            raise SvgRefusedError("too_complex")
+        self.names.enter(name, names, values)
         # Children of a style element belong to its style sheet.
         if self.style_depth or _local_name(name).endswith("style"):
             self.style_depth += 1
-        for attribute, value in attributes.items():
+        # Every value is weighed; only real attributes are visited.
+        for attribute, value in zip(names, values, strict=True):
+            self._weigh(value, value.count(">") + value.count('"'))
+            # A declaration such as xmlns:href is no link.
+            if declared_prefix(attribute) is not None:
+                continue
             local_name = _local_name(attribute)
             # The caller's rules come first, so it names a refused link itself.
             if self.visit_attribute:
                 self.visit_attribute(local_name, value)
             if local_name in LINK_ATTRIBUTES:
                 self._count_picture(value.strip())
+
+    def _weigh(self, text: str, growing: int) -> None:
+        """Bound what writing the document again would take.
+
+        Args:
+            text: Attribute value or character data.
+            growing: Characters of it that are written as entities.
+
+        Returns:
+            Nothing.
+        """
+        self.growing += growing
+        # One character beyond Latin-1 widens the whole string.
+        if not self.wide and not text.isascii():
+            self.wide = max(text) > "\xff"
+        if self.wide and self.growing > MAX_WIDE_GROWING:
+            raise SvgRefusedError("too_complex")
 
     def _count_picture(self, reference: str) -> None:
         """Add an embedded picture to the pixel total.
@@ -221,6 +334,7 @@ class _Scan:
             Nothing.
         """
         self.depth -= 1
+        self.names.leave()
         # Nothing to do outside a style sheet.
         if not self.style_depth:
             return
@@ -234,7 +348,8 @@ class _Scan:
             self.style = io.StringIO()
 
     def on_text(self, text: str) -> None:
-        """Collect the text of style elements. Args: text. Returns: nothing."""
+        """Weigh text and collect style sheets. Args: text. Returns: nothing."""
+        self._weigh(text, text.count(">"))
         if self.style_depth:
             self.style.write(text)
 
@@ -259,9 +374,13 @@ def scan_svg(
     Raises:
         SvgRefusedError: Broken XML or a bound is exceeded.
     """
+    # The upload check passes text; the handler below also catches other encodings.
+    if isinstance(document, str) and CROWDED_TAG.search(document):
+        raise SvgRefusedError("too_complex")
     scan = _Scan(max_pixels, visit_attribute, visit_style)
-    # Namespaces are resolved as ElementTree does it in the engine.
-    parser = expat.ParserCreate(namespace_separator="}")
+    # No namespace processing: expat would copy the URI in front of every name.
+    parser = expat.ParserCreate()
+    parser.ordered_attributes = True  # a list takes less memory than a dict
     parser.buffer_text = True  # fewer, larger text pieces
     parser.StartDoctypeDeclHandler = scan.on_doctype
     parser.SkippedEntityHandler = scan.on_skipped_entity
@@ -272,5 +391,7 @@ def scan_svg(
     # The whole document at once: expat then stays linear for huge tokens.
     try:
         parser.Parse(document, True)
+    except ExpandedNamesError:
+        raise SvgRefusedError("too_complex") from None
     except (expat.ExpatError, ValueError, LookupError):
         raise SvgRefusedError("broken") from None

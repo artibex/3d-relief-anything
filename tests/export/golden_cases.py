@@ -128,6 +128,8 @@ CASES = (
     Case("photo", "photo.png", {"long_sides_mm": (80.0,)}, ("prusa_mk4s",)),
     Case("badge", "badge.png", {"long_sides_mm": (80.0,)}, ("bambu_p2s",)),
     Case("engraved", "engraved.png", {"long_sides_mm": (120.0,)}, ("bambu_p2s",)),
+    # Two nozzles: another printer preset, flush table and filament map.
+    Case("dual_nozzle", "badge.png", {"long_sides_mm": (80.0,)}, ("bambu_h2d",)),
 )
 
 

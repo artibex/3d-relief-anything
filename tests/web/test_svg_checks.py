@@ -2,11 +2,17 @@
 from __future__ import annotations
 
 import base64  # embedded pictures
+import io  # pictures in memory
 import subprocess  # a hang must not take pytest down
 import sys  # own interpreter for the hang probes
+import threading  # parallel uploads
+import time  # keep one scan running
+import xml.etree.ElementTree as ElementTree  # read what the engine kept
 import zlib  # hand-made PNG without the pixel memory
+from collections import Counter  # elements of a drawing
 
 import pytest  # parameters
+from PIL import Image  # one picture of every accepted type
 
 # What is under test: both readers of an uploaded SVG.
 from relief_anything.contracts import ReliefError
@@ -123,14 +129,23 @@ ACCEPTED = {
 }
 
 
+def element_names(content: bytes | str) -> Counter:
+    """Count the elements of a document. Args: content. Returns: name -> number."""
+    root = ElementTree.fromstring(content)  # noqa: S314 - own samples
+    return Counter(element.tag for element in root.iter())
+
+
 @pytest.mark.parametrize("name", ACCEPTED)
 def test_real_world_documents_stay_accepted(name):
     """Upload check and engine both take what real editors write."""
     content = ACCEPTED[name].encode("utf-8")
     assert sniff_kind(content) == "svg"
     check_svg(content)
-    # The engine parses the same bytes again.
-    assert "<svg" in sanitise_svg(content) or "svg" in sanitise_svg(content)
+    # The engine keeps the root and every element of the drawing.
+    cleaned = sanitise_svg(content)
+    root = ElementTree.fromstring(cleaned)  # noqa: S314 - from the sanitiser
+    assert root.tag == "{http://www.w3.org/2000/svg}svg"
+    assert element_names(cleaned) == element_names(content)
 
 
 def refusal_of(content: bytes) -> str:
@@ -203,6 +218,33 @@ def test_oversize_documents_are_refused_before_parsing(monkeypatch):
     assert refusal_of(content) == "file_too_large"
 
 
+def test_parallel_uploads_are_scanned_one_after_another(monkeypatch):
+    """Eight scans at once would need eight times the memory of one."""
+    import relief_anything.web.uploads as uploads
+
+    # Who is inside now, and how many were seen at each entry.
+    running, most = [], []
+
+    def slow(*_arguments):
+        """Count who is inside at the same time. Returns: nothing."""
+        running.append(1)
+        most.append(len(running))
+        # Long enough for the other threads to arrive.
+        time.sleep(0.05)
+        running.pop()
+
+    monkeypatch.setattr(uploads, "scan_svg", slow)
+    threads = [threading.Thread(target=check_svg, args=(PLAIN.encode(),))
+               for _ in range(4)]
+    # All four start before the first one is done.
+    for thread in threads:
+        thread.start()
+    # Wait for the last one.
+    for thread in threads:
+        thread.join()
+    assert most == [1, 1, 1, 1]
+
+
 @pytest.mark.parametrize(
     ("body", "code", "engine_code"),
     [
@@ -253,3 +295,49 @@ def test_unreadable_embedded_pictures_are_refused():
     tag = image_tag(b"not a picture at all")
     content = f"<svg {NS} {BOX}>{tag}</svg>".encode()
     assert refusal_of(content) == "invalid_image"
+
+
+def picture_of(kind: str) -> bytes:
+    """A small picture file. Args: media subtype. Returns: its bytes."""
+    file = io.BytesIO()
+    Image.new("RGB", (8, 8), (200, 30, 40)).save(file, kind.replace("jpg", "jpeg"))
+    return file.getvalue()
+
+
+@pytest.mark.parametrize("kind", ["png", "jpeg", "jpg", "gif", "webp"])
+def test_one_list_of_picture_types_serves_check_and_engine(kind):
+    """R12, R13: what the engine renders, the upload check accepts."""
+    tag = image_tag(picture_of(kind), f"image/{kind};base64")
+    content = f"<svg {NS} {BOX}>{tag}</svg>".encode()
+    check_svg(content)
+    # The engine keeps the link for the renderer.
+    assert f"data:image/{kind};base64," in sanitise_svg(content)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f'<?xml version="1.0" encoding="ASCII"?><svg {NS} {BOX}>{RECT}</svg>',
+        f'<svg {NS} {BOX} xml:base="">{RECT}</svg>',
+    ],
+    ids=["ascii_declaration", "empty_xml_base"],
+)
+def test_harmless_headers_of_real_files_are_accepted(content):
+    """R13: both were refused although they change nothing."""
+    check_svg(content.encode())
+    assert "base=" not in sanitise_svg(content.encode())
+
+
+@pytest.mark.parametrize(
+    ("content", "code"),
+    [
+        (f'<?xml version="1.0" encoding="UTF-7"?><svg {NS}/>', "invalid_image"),
+        (f'<svg {NS} xml:base="file:///"/>', "svg_external_reference"),
+        (f'<svg {NS}><image href="data:image/svg+xml,x"/></svg>',
+         "svg_external_reference"),
+    ],
+    ids=["other_encoding", "xml_base", "nested_svg"],
+)
+def test_what_can_hide_or_reach_outside_stays_refused(content, code):
+    """The wider lists of R13 open nothing else."""
+    assert refusal_of(content.encode()) == code

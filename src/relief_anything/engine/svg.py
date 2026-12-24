@@ -6,32 +6,35 @@ server's disk or the network.
 """
 import gzip  # .svgz uploads
 import io  # bounded decompression
-import re  # lengths with units
+import re  # references in CSS
 import xml.etree.ElementTree as ElementTree  # sanitising pass
+from types import SimpleNamespace  # parser target without a comment method
 
 import resvg_py  # renderer
 
 from relief_anything.contracts import ReliefError  # expected failures
-from relief_anything.engine import settings  # limits
-from relief_anything.svg_scan import SvgRefusedError, scan_svg  # bounds before the tree
+from relief_anything.engine import render, settings  # time limits and sizes
+from relief_anything.engine.render import render_limited  # for drawings with filters
+from relief_anything.engine.svg_filters import (  # filter costs
+    LENGTH,
+    UNIT_PX,
+    cheapen_filters,
+    remove_filters,
+)
+from relief_anything.svg_scan import (  # bounds before the tree
+    RASTER_DATA_URL,
+    SvgRefusedError,
+    scan_svg,
+)
 
 SVG_NAMESPACE = "http://www.w3.org/2000/svg"  # default namespace
 XLINK_NAMESPACE = "http://www.w3.org/1999/xlink"  # old href attribute
-# Embedded pictures must be raster data; nested SVG could link outside.
-SAFE_DATA_URI = re.compile(r"^data:image/(png|jpe?g|gif|webp)[;,]", re.I)
+# Start of a CSS reference; searching needs no lower case copy of the value.
+CSS_URL_CALL = re.compile(r"url\(", re.I)
 # CSS may only point at elements of the same document.
 FOREIGN_CSS_URL = re.compile(r"url\(\s*['\"]?(?!#)[^)]*\)", re.I)
-# The unit keeps its own blanks, so a long blank run cannot backtrack.
-LENGTH = re.compile(r"^\s*([0-9.eE+-]+)\s*+(?:(px|pt|pc|mm|cm|in)\s*+)?$")
 # Reasons of the scanner that mean "too large"; all others are unreadable files.
-SIZE_REFUSALS = ("too_many_elements", "too_many_pixels")
-# Filter values beyond these cost much time and change nothing one can see.
-MAX_OCTAVES = 8  # the eighth octave is already below one colour step
-# Bounds of a filter region relative to the object, far beyond any wide glow.
-REGION_BOUNDS = {"x": (-5.0, 5.0), "y": (-5.0, 5.0),
-                 "width": (0.0, 11.0), "height": (0.0, 11.0)}
-UNIT_PX = {None: 1.0, "px": 1.0, "pt": 4 / 3, "pc": 16.0, "mm": 96 / 25.4,
-           "cm": 96 / 2.54, "in": 96.0}  # CSS pixels per unit
+SIZE_REFUSALS = ("too_many_elements", "too_many_pixels", "too_complex")
 
 
 def is_svg(data: bytes) -> bool:
@@ -110,11 +113,11 @@ def _strip_attributes(element: ElementTree.Element) -> None:
         local = name.rsplit("}", 1)[-1].lower()  # without namespace
         if local == "href":  # image, use, feImage ...
             target = value.strip()  # leading blanks are legal
-            if not (target.startswith("#") or SAFE_DATA_URI.match(target)):
+            if not (target.startswith("#") or RASTER_DATA_URL.match(target)):
                 del element.attrib[name]  # file path or URL
         elif local == "base":  # xml:base would rebase references
             del element.attrib[name]
-        elif "url(" in value.lower():  # paint, filter, style
+        elif CSS_URL_CALL.search(value):  # paint, filter, style
             element.attrib[name] = _drop_foreign_urls(value)
 
 
@@ -132,44 +135,6 @@ def _strip_external(root: ElementTree.Element) -> None:
         if element.tag.endswith("style") and element.text:  # CSS block
             sheet = re.sub(r"@import[^;]*;?", "", element.text)  # no imports
             element.text = _drop_foreign_urls(sheet)
-
-
-def _number(text: str) -> float | None:
-    """Read a number or percentage. Args: text. Returns: fraction or None."""
-    share = text.strip()
-    scale = 0.01 if share.endswith("%") else 1.0
-    try:
-        return float(share.removesuffix("%")) * scale
-    except ValueError:  # the renderer ignores it, too
-        return None
-
-
-def _cheapen_filters(root: ElementTree.Element) -> None:
-    """Cut filter values that would keep the renderer busy for minutes.
-
-    Args:
-        root: Parsed SVG root, changed in place.
-
-    Returns:
-        None.
-    """
-    for element in root.iter():  # the whole tree
-        local = element.tag.rsplit("}", 1)[-1]  # without namespace
-        if local == "feTurbulence":
-            octaves = _number(element.get("numOctaves", ""))
-            if octaves is not None and octaves > MAX_OCTAVES:
-                element.set("numOctaves", str(MAX_OCTAVES))
-        # Other units are coordinates, which the renderer clips to the canvas.
-        if local != "filter" or element.get("filterUnits") == "userSpaceOnUse":
-            continue
-        # A referenced filter may hand down other units, so it is left alone.
-        if any(name.rsplit("}", 1)[-1] == "href" for name in element.attrib):
-            continue
-        # Shares of the object's box; values inside the bounds stay as written.
-        for name, (lowest, highest) in REGION_BOUNDS.items():
-            value = _number(element.get(name, ""))
-            if value is not None and not lowest <= value <= highest:
-                element.set(name, str(min(max(value, lowest), highest)))
 
 
 def _length_px(text: str | None) -> float | None:
@@ -202,7 +167,8 @@ def _size_to_raster(root: ElementTree.Element) -> tuple[int, int]:
     """
     width = _length_px(root.get("width"))  # intrinsic size, if any
     height = _length_px(root.get("height"))
-    box = (root.get("viewBox") or "").replace(",", " ").split()
+    # Five parts show that there are too many; a million would fill memory.
+    box = (root.get("viewBox") or "").replace(",", " ").split(maxsplit=4)
     if len(box) == 4:  # the viewBox supplies missing sizes
         try:  # hostile values end as unreadable
             box_width, box_height = float(box[2]), float(box[3])
@@ -226,14 +192,36 @@ def _size_to_raster(root: ElementTree.Element) -> tuple[int, int]:
     return pixels
 
 
-def sanitise_svg(data: bytes) -> str:
+def _parse_tree(plain: bytes) -> ElementTree.Element:
+    """Build the tree of a document that has passed the bounds.
+
+    Args:
+        plain: Plain SVG bytes.
+
+    Returns:
+        The root element; comments are never seen by the builder.
+    """
+    builder = ElementTree.TreeBuilder()
+    # No comment method: after each comment the text would be joined anew.
+    target = SimpleNamespace(
+        start=builder.start, end=builder.end, data=builder.data, close=builder.close
+    )
+    parser = ElementTree.XMLParser(target=target)  # noqa: S314 - bounded before
+    try:  # what the scan lets pass and this parser does not
+        parser.feed(plain)
+        return parser.close()
+    except (ElementTree.ParseError, ValueError, LookupError) as error:
+        raise ReliefError("image_unreadable", "broken SVG") from error
+
+
+def _sanitised_tree(data: bytes) -> ElementTree.Element:
     """Parse, clean and resize an uploaded SVG.
 
     Args:
         data: File content, maybe gzip compressed.
 
     Returns:
-        SVG text that is safe to render.
+        Root element of a drawing that is safe to render.
     """
     try:  # broken gzip streams raise OSError subclasses
         plain = _unpack(data)
@@ -242,15 +230,43 @@ def sanitise_svg(data: bytes) -> str:
     if len(plain) > settings.MAX_SVG_BYTES:  # also after unpacking
         raise ReliefError("image_too_large", "SVG file too large")
     _refuse_hostile(plain)  # before the tree is built
-    root = ElementTree.fromstring(plain)  # noqa: S314 - no DTD subset, bounded
+    root = _parse_tree(plain)
     if root.tag.rsplit("}", 1)[-1] != "svg":  # some other XML
         raise ReliefError("image_unreadable", "no SVG root element")
     _strip_external(root)  # cut every outside link
-    _cheapen_filters(root)  # no endless renders
     _size_to_raster(root)  # fixed raster resolution
+    cheapen_filters(root)  # needs the viewBox that now exists
+    return root
+
+
+def _written(root: ElementTree.Element) -> str:
+    """Serialise a sanitised tree. Args: root. Returns: SVG text."""
     ElementTree.register_namespace("", SVG_NAMESPACE)  # keep it readable
     ElementTree.register_namespace("xlink", XLINK_NAMESPACE)
     return ElementTree.tostring(root, encoding="unicode")
+
+
+def sanitise_svg(data: bytes) -> str:
+    """Turn an upload into the text that the renderer gets.
+
+    Args:
+        data: File content, maybe gzip compressed.
+
+    Returns:
+        SVG text that is safe to render.
+    """
+    return _written(_sanitised_tree(data))
+
+
+def _render_here(text: str) -> bytes:
+    """Render a drawing without filters. Args: SVG text. Returns: PNG bytes."""
+    try:  # the Rust renderer may also panic
+        png = resvg_py.svg_to_bytes(svg_string=text)
+    except (KeyboardInterrupt, SystemExit):  # never swallow a shutdown
+        raise
+    except BaseException as error:  # PanicException is no Exception
+        raise ReliefError("image_unreadable", "SVG render failed") from error
+    return bytes(png)
 
 
 def rasterise_svg(data: bytes) -> bytes:
@@ -262,11 +278,17 @@ def rasterise_svg(data: bytes) -> bytes:
     Returns:
         PNG bytes with the long side at the raster resolution.
     """
-    text = sanitise_svg(data)  # safe and correctly sized
-    try:  # the Rust renderer may also panic
-        png = resvg_py.svg_to_bytes(svg_string=text)
-    except (KeyboardInterrupt, SystemExit):  # never swallow a shutdown
-        raise
-    except BaseException as error:  # PanicException is no Exception
-        raise ReliefError("image_unreadable", "SVG render failed") from error
-    return bytes(png)
+    root = _sanitised_tree(data)  # safe and correctly sized
+    text = _written(root)
+    # CSS filter functions work without a filter element, so the word decides.
+    if "filter" not in text:
+        return _render_here(text)
+    png = render_limited(text, render.RENDER_CPU_SECONDS)
+    # Too expensive: the same drawing without its effects.
+    if png is None:
+        remove_filters(root)
+        png = render_limited(_written(root), render.PLAIN_CPU_SECONDS)
+    # Then it is the drawing itself that cannot be rendered.
+    if png is None:
+        raise ReliefError("image_unreadable", "SVG render failed")
+    return png
