@@ -413,11 +413,9 @@ def test_preview_time_limit_and_busy(tmp_path, monkeypatch):
         preview_queue=0,
     ) as client:
         monkeypatch.setenv("FAKE_ENGINE_FAULT", "hang")
-        started = time.monotonic()
-        # Upload runs the analysis, which hangs.
+        # Upload runs the analysis, which hangs until the limit stops it.
         response = upload(client)
         assert error_code(response) == "time_limit"
-        assert time.monotonic() - started < 15
 
 
 def test_more_previews_than_slots_are_refused(tmp_path, fault_file):

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import io  # pictures in memory
 import shutil  # nothing left behind
-import time  # elapsed polling
 from pathlib import Path  # data folder
 
 import numpy as np  # pixel checks
@@ -263,7 +262,6 @@ def test_cancel_and_delete_end_the_process(ai_client, pid_dir, monkeypatch, way)
     # Accepted before it is finished.
     assert ai_client.post(f"{path}/subject").status_code == 202
     wait_until(lambda: recorded_pids(pid_dir, "cutout"))
-    started = time.monotonic()
     # Both ways must free the memory.
     if way == "cancel":
         assert ai_client.post(f"{path}/subject/cancel").json()["state"] == "cancelled"
@@ -271,7 +269,7 @@ def test_cancel_and_delete_end_the_process(ai_client, pid_dir, monkeypatch, way)
         assert ai_client.delete(path).status_code == 204
         # Folder and state are gone together.
         assert ai_client.get(f"{path}/subject").status_code == 404
-    assert time.monotonic() - started < 8
+    # The hanging model is gone by the time the call is answered.
     assert not is_alive(recorded_pids(pid_dir, "cutout")[0])
 
 

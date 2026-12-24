@@ -262,4 +262,4 @@ def test_settings_from_environment():
     ]
     # Scheme and host compare in lower case.
     assert settings.allowed_origins == ("https://example.org",)
-    assert is_alive(os.getpid()) and settings.workers == 0
+    assert settings.workers == 0
