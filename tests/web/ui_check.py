@@ -27,6 +27,7 @@ from ui_audit import (
     VIEWS,
 )
 from ui_extra import BUILD_TIMEOUT_MS, measure, number, start_server, without_webgl
+from ui_limits import limits_and_hints
 from ui_subject import feature_walk, server_environment
 
 
@@ -467,7 +468,9 @@ def main() -> int:
                 print(f"--- photo AI {feature}")
                 browser = playwright.chromium.launch(**launch, args=GPU)
                 # Besides the old journey, the one of this feature state.
-                extra = [] if arguments.url else [feature_walk(feature, Path(work))]
+                extra = [feature_walk(feature, Path(work)), limits_and_hints]
+                # A running server knows nothing of the fakes' faults and hints.
+                extra = [] if arguments.url else extra
                 for name in arguments.view or VIEWS:
                     for walk in (Run.walk, *extra):
                         failed = one_pass(browser, name, url, out, walk) or failed

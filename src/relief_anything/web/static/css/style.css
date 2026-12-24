@@ -225,6 +225,18 @@ footer { margin-top: 1rem; }
 .chip:empty { display: none; }
 #size-info { left: 0.5rem; bottom: 0.5rem; }
 #busy-live { right: 0.5rem; top: 0.5rem; }
+/* Over the model, so a hint that comes or goes moves nothing. */
+#preview-notes { position: absolute; inset: auto 0.5rem 2.75rem; pointer-events: none; }
+#preview-notes p {
+  width: fit-content;
+  margin: 0.25rem 0 0;
+  padding: 0.1rem 0.6rem;
+  background: var(--background);
+  color: var(--warn);
+  border-left: 0.75rem solid var(--warn);
+  border-radius: 0.4rem;
+  font-size: 1rem;
+}
 .view-buttons { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .view-buttons button { padding-inline: 0.55rem; }
 .view-buttons .sign { font-size: 1.15rem; }
@@ -369,6 +381,7 @@ progress { flex: 1; min-width: 0; height: 2rem; accent-color: var(--accent); }
   h1 { font-size: 1.05rem; }
   .page-header { padding: 0.25rem 0; }
   #view-text, #size-info { display: none; }
+  #preview-notes { bottom: 0.25rem; } /* the size chip is gone here */
   #workspace { padding-bottom: 0; }
   .stage { overflow-y: auto; padding: 0 0.35rem; }
   #workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }

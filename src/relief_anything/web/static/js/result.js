@@ -1,6 +1,8 @@
 // Building: progress in the action bar, then the download area above the controls.
 import * as api from "./api.js";
 import { announce, byId, clearError, element, fileSize, showError, showWarnings } from "./dom.js";
+// Hints over the model must know what this file lists.
+import { renderPreviewHints } from "./hints.js";
 import { codeText, hasText, t } from "./i18n.js";
 // Variant names as on the switch.
 import { variantLabel } from "./stage.js";
@@ -122,11 +124,14 @@ export function renderResult() {
   // The word says that older files exist.
   byId("start-build").textContent = t(outdated ? "start_again" : "start_build");
   if (isRunning()) showProgress();
-  if (!done) return;
-  // The list first, then the large button.
-  renderFiles();
-  // Follows the view switch.
-  renderRecommended();
+  if (done) {
+    // The list first, then the large button.
+    renderFiles();
+    // Follows the view switch.
+    renderRecommended();
+  }
+  // What the lists say now is not repeated over the model.
+  renderPreviewHints();
 }
 
 function finish() {
