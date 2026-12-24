@@ -8,9 +8,7 @@ entries only with a reason, never to get a new violation through.
 from __future__ import annotations
 
 # File -> (lines it had, reason). Limits: 500 lines, entry scripts 150.
-FILE_LINES: dict[str, tuple[int, str]] = {
-    "tests/web/ui_check.py": (493, "browser walk of package ui, over the entry limit"),
-}
+FILE_LINES: dict[str, tuple[int, str]] = {}
 
 # "file::function" -> (value it had, reason). Python functions: 80 lines.
 FUNCTION_LINES: dict[str, tuple[int, str]] = {}
