@@ -331,8 +331,9 @@ def test_ids_and_fields_are_checked(client):
     # Unknown printers are refused before queueing.
     body["request"] = relief_request(uploaded, printer_id="no_such_printer")
     assert error_code(client.post("/api/jobs", json=body)) == "unknown_printer"
+    # Without a bed the own printer has its default size, so the job is queued.
     body["request"] = relief_request(uploaded, printer_id="custom")
-    assert error_code(client.post("/api/jobs", json=body)) == "bed_required"
+    assert client.post("/api/jobs", json=body).status_code == 202
 
 
 @pytest.mark.parametrize(

@@ -17,12 +17,17 @@ from relief_anything.contracts import (
     ReliefError,
     ReliefRequest,
 )
+
+# The layers under test.
 from relief_anything.engine.levels import check_request
 from relief_anything.export.catalogue import get_printer
+
+# The service: its page, its schema and its settings.
 from relief_anything.web.app import STATIC_DIR, create_app
 from relief_anything.web.schemas import ReliefRequestIn
 from relief_anything.web.settings import Settings
 
+# Two colours, the least a request holds.
 PALETTE = (
     PaletteColour((0, 0, 0), "#000000", 0.5, "base"),
     PaletteColour((255, 255, 255), "#FFFFFF", 0.5, "relief"),
@@ -57,8 +62,10 @@ def request_values(name: str, value: float) -> dict:
 def schema_accepts(changes: dict) -> bool:
     """Ask the API schema."""
     body = {"palette": [asdict(colour) for colour in PALETTE], **changes}
+    # JSON knows lists only, the contract keeps tuples.
     for colour in body["palette"]:
         colour["merged_rgbs"] = list(colour["merged_rgbs"])
+    # A refusal of pydantic is the only expected failure.
     try:
         ReliefRequestIn.model_validate(body)
     except ValidationError:
@@ -71,6 +78,7 @@ def engine_accepts(changes: dict) -> bool:
     try:
         check_request(ReliefRequest(PALETTE, **changes), "swap")
     except ReliefError as error:
+        # Any other code would hide a different problem.
         assert error.code == "invalid_request"
         return False
     return True
@@ -79,6 +87,7 @@ def engine_accepts(changes: dict) -> bool:
 def cli_accepts(option: str, value: float) -> bool:
     """Parse one option of the build command."""
     command = ["build", "a.png", "--out", "out", option, f"{value:g}"]
+    # argparse ends the program when it refuses a value.
     try:
         cli.build_parser().parse_args(command)
     except SystemExit:
@@ -97,6 +106,7 @@ def test_config_sends_exactly_the_contract_limits(tmp_path):
     backends = Backends("fake_engine", "fake_export")
     with TestClient(create_app(Settings(data_dir=tmp_path), backends)) as client:
         sent = client.get("/api/config").json()["limits"]
+    # JSON turns every range into a list.
     assert sent == {name: list(bounds) for name, bounds in LIMITS.items()}
 
 
@@ -118,6 +128,7 @@ def test_schema_and_engine_refuse_beyond_the_ends(name, value):
 def test_schema_and_engine_take_the_same_number_of_sizes():
     """One to MAX_SIZES plates per build."""
     most = tuple(20.0 + step for step in range(MAX_SIZES))
+    # The full list passes; one more and none at all do not.
     for sizes, wanted in ((most, True), ((*most, 90.0), False), ((), False)):
         changes = {"long_sides_mm": sizes}
         assert schema_accepts(changes) is wanted
@@ -130,6 +141,7 @@ def test_export_and_schema_agree_on_the_bed(end, step):
     edge = LIMITS["bed_mm"][end]
     assert get_printer("custom", (edge, edge)).bed_mm == (edge, edge)
     assert schema_accepts({"bed_mm": [edge, edge]})
+    # One step further both say no.
     with pytest.raises(ReliefError):
         get_printer("custom", (edge + step, edge + step))
     assert not schema_accepts({"bed_mm": [edge + step, edge + step]})
@@ -140,6 +152,7 @@ def test_cli_bounds_follow_the_contract(option, name):
     """Options with their own check use the same ends."""
     lowest, highest = LIMITS[name]
     assert cli_accepts(option, lowest) and cli_accepts(option, highest)
+    # Just beyond either end the option is refused.
     assert not cli_accepts(option, lowest - STEP_OUTSIDE)
     assert not cli_accepts(option, highest + STEP_OUTSIDE)
 
@@ -148,6 +161,7 @@ def test_cli_offers_every_colour_count():
     """The colour choices of the command line are the range of the contract."""
     lowest, highest = (int(edge) for edge in LIMITS["colours"])
     assert cli_accepts("--colours", lowest) and cli_accepts("--colours", highest)
+    # The choices are written out in the parser, so both neighbours are tried.
     assert not cli_accepts("--colours", lowest - 1)
     assert not cli_accepts("--colours", highest + 1)
 
@@ -157,6 +171,7 @@ def test_page_keeps_no_bounds_of_its_own():
     scripts = "".join(
         (STATIC_DIR / "js" / name).read_text() for name in ("controls.js", "state.js")
     )
+    # A number after min or max would be a second source.
     assert not re.search(r"\b(min|max):\s*[\d.]+", scripts)
     assert not re.search(r"(MIN|MAX)_COLOURS\s*=|SMALLEST_SIZE", scripts)
     # Every slider of the tables names a setting with a range.
