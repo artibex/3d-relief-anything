@@ -131,7 +131,35 @@ by height), otherwise the colour changes no longer match the relief.
 relief-anything printers
 relief-anything build logo.png --printer bambu_p2s --size 160,200 --out out/
 relief-anything build logo.svg --printer custom --bed 220x220 --variant two --out out/
+relief-anything build logo.png --base 3 --first-layer 0.2 --layer 0.16 --out out/
 ```
+
+`build` takes the choices of the web page as options; what is left out has the
+same default as there.
+
+| Option | Meaning (default) |
+|---|---|
+| `--out` | output folder (required) |
+| `--printer` | printer id of `relief-anything printers` (`bambu_p2s`) |
+| `--bed` | own bed as `220x220`, with `--printer custom` |
+| `--size` | long side in mm, repeatable or `120,200` (160) |
+| `--variant` | `two`, `swap` or `parts`, repeatable (all three) |
+| `--colours` | 2 to 8 (automatic) |
+| `--mode` | `auto`, `flat` or `photo` (`auto`) |
+| `--background` | `auto`, `keep`, `remove` or `subject` (`auto`) |
+| `--outline` | `motif`, `rectangle`, `rounded` or `circle` (`motif`) |
+| `--margin` | border around the motif in mm (4) |
+| `--frame` | raised rim in mm (0 = none) |
+| `--texture` | surface structure in mm (0.6, 0 = flat) |
+| `--relief` | factor on the relief height (1) |
+| `--base` | base plate in mm (2) |
+| `--min-line` | finest printed line in mm (0.45) |
+| `--first-layer` | first layer in mm (0.2) |
+| `--layer` | layer height of the variants `two` and `swap` in mm (0.12) |
+| `--parts-layer` | layer height of the variant `parts` in mm (0.2) |
+
+Slice with the layer heights given here, otherwise the colour changes miss the
+relief. `relief-anything build --help` also shows the accepted ranges.
 
 From a checkout: `uv run relief-anything …`. In the container, writing into the
 current folder:

@@ -14,7 +14,7 @@ from dataclasses import replace  # apply options to the settings
 from pathlib import Path  # files
 
 # The options of "build" live next door.
-from relief_anything.cli_options import add_build_options
+from relief_anything.cli_options import LIMITED_OPTIONS, add_build_options
 
 PROGRAM = "relief-anything"  # name in help texts
 
@@ -203,8 +203,8 @@ def build_files(arguments: argparse.Namespace, backends, image: Path) -> int:
         outline=arguments.outline,
         margin_mm=arguments.margin,
         frame_mm=arguments.frame,
-        texture_mm=arguments.texture,
-        relief_scale=arguments.relief,
+        # Parsed under the names of the request fields.
+        **{field: getattr(arguments, field) for _, field, _ in LIMITED_OPTIONS},
     )
     result = run_build(
         image,

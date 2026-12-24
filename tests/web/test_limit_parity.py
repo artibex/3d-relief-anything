@@ -51,6 +51,12 @@ CLI_OPTIONS = {
     "--size": "long_sides_mm",
     "--texture": "texture_mm",
     "--relief": "relief_scale",
+    "--base": "base_mm",
+    "--min-line": "min_feature_mm",
+    # Layer heights of the print.
+    "--first-layer": "first_layer_mm",
+    "--layer": "layer_mm",
+    "--parts-layer": "parts_layer_mm",
 }
 
 

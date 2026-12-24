@@ -9,6 +9,18 @@ import argparse  # command line options
 from pathlib import Path  # files
 from typing import get_args  # the choices behind the contract's types
 
+# Option, the request field it sets and its help; "{range}" is filled in.
+LIMITED_OPTIONS = (
+    ("--texture", "texture_mm", "surface structure in mm, {range} (0 = flat)"),
+    ("--relief", "relief_scale", "relief height factor, {range}"),
+    ("--base", "base_mm", "base plate in mm, {range}"),
+    ("--min-line", "min_feature_mm", "finest printed line in mm, {range}"),
+    # Layer heights: the ones the slicer will use.
+    ("--first-layer", "first_layer_mm", "first layer in mm, {range}"),
+    ("--layer", "layer_mm", "layers of variants two and swap in mm, {range}"),
+    ("--parts-layer", "parts_layer_mm", "layers of variant parts in mm, {range}"),
+)
+
 
 def _sizes(text: str) -> list[float]:
     """Parse "160" or "120,200" into millimetres.
@@ -101,15 +113,26 @@ def add_build_options(parser: argparse.ArgumentParser) -> None:
     Returns:
         Nothing.
     """
+    _add_output_options(parser)
+    _add_image_options(parser)
+    # Numbers with a range in the contract come last in the help.
+    _add_limited_options(parser)
+
+
+def _add_output_options(parser: argparse.ArgumentParser) -> None:
+    """Define what is read, what is written and for which printer.
+
+    Args:
+        parser: Parser of "build".
+
+    Returns:
+        Nothing.
+    """
     # Choices and defaults are the ones of the contract, shared with the web side.
     from relief_anything.contracts import (
-        LIMITS,
         MAX_COLOURS,
         MIN_COLOURS,
         VARIANTS,
-        BackgroundMode,
-        ImageMode,
-        OutlineShape,
         ReliefRequest,
     )
 
@@ -138,6 +161,24 @@ def add_build_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--colours", type=int, choices=colour_counts, help="default automatic"
     )
+
+
+def _add_image_options(parser: argparse.ArgumentParser) -> None:
+    """Define how the image is read and which outline the plate gets.
+
+    Args:
+        parser: Parser of "build".
+
+    Returns:
+        Nothing.
+    """
+    from relief_anything.contracts import (
+        BackgroundMode,
+        ImageMode,
+        OutlineShape,
+        ReliefRequest,
+    )
+
     # How the image is read.
     parser.add_argument(
         "--mode", choices=get_args(ImageMode), default=ReliefRequest.mode
@@ -159,18 +200,27 @@ def add_build_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--frame", type=float, default=ReliefRequest.frame_mm, help="raised rim in mm"
     )
-    # The two shaping values the engine bounds; argparse refuses them early.
-    lowest, highest = LIMITS["texture_mm"]
-    parser.add_argument(
-        "--texture",
-        type=_bounded(lowest, highest),
-        default=ReliefRequest.texture_mm,
-        help=f"surface structure in mm, {lowest:g} to {highest:g} (0 = flat)",
-    )
-    lowest, highest = LIMITS["relief_scale"]
-    parser.add_argument(
-        "--relief",
-        type=_bounded(lowest, highest),
-        default=ReliefRequest.relief_scale,
-        help=f"relief height factor, {lowest:g} to {highest:g}",
-    )
+
+
+def _add_limited_options(parser: argparse.ArgumentParser) -> None:
+    """Define the numbers that argparse checks against the shared limits.
+
+    Args:
+        parser: Parser of "build".
+
+    Returns:
+        Nothing.
+    """
+    from relief_anything.contracts import LIMITS, ReliefRequest
+
+    for option, setting, text in LIMITED_OPTIONS:
+        lowest, highest = LIMITS[setting]
+        parser.add_argument(
+            option,
+            # The parsed value carries the name of the request field.
+            dest=setting,
+            metavar=option.lstrip("-").replace("-", "_").upper(),
+            type=_bounded(lowest, highest),
+            default=getattr(ReliefRequest, setting),
+            help=text.format(range=f"{lowest:g} to {highest:g}"),
+        )
