@@ -132,6 +132,8 @@ image: ## build the container image
 compose-check: podman-socket ## validate every compose file
 	$(ENGINE) compose -f docker-compose.yml config -q
 	$(ENGINE) compose -f docker-compose.yml -f docker-compose.photo-ai.yml config -q
+	$(ENGINE) compose -f docs/examples/authelia/docker-compose.yml config -q
+	$(ENGINE) compose -f docs/examples/nginx-authelia/docker-compose.yml config -q
 
 smoke: ## run the built image hardened and offline, convert one example
 	bash docker/smoke.sh $(IMAGE) $(ENGINE) $(AI_TARGET)

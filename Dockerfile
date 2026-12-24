@@ -52,7 +52,8 @@ RUN chmod -R u=rwX,go=rX /model && find /model -exec touch -h -d @0 {} +
 FROM ${PYTHON_IMAGE} AS runtime-base
 # CI passes a new value, so this layer picks up the latest security updates.
 ARG SECURITY_REFRESH=none
-# The fonts render text in SVG files; /data is writable for any user id.
+# The fonts render text in SVG files. /data stays writable for any user id (1777):
+# a new Docker volume copies these rights, and RELIEF_UID may be anybody.
 RUN echo "refresh ${SECURITY_REFRESH}" \
     && apt-get update \
     && apt-get upgrade -y \

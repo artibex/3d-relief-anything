@@ -2,6 +2,7 @@
 # Settings come from an optional .env file; all variables are in README.md.
 # Behind a reverse proxy with login see docs/reverse-proxy.md.
 # With photo AI (subject cut-out) add docker-compose.photo-ai.yml.
+# 4 GB: server, one build (3 GB) and previews; if they run out, workers die first.
 
 services:
   # Read-only, unprivileged and limited; results live in the volume.
@@ -15,8 +16,9 @@ services:
       - "127.0.0.1:${RELIEF_PUBLISH_PORT:-8000}:8000"
     user: "${RELIEF_UID:-10001}:${RELIEF_GID:-10001}"
     read_only: true
+    # In memory; holds unfinished uploads: at least 8 times RELIEF_MAX_UPLOAD_MB.
     tmpfs:
-      - /tmp
+      - /tmp:size=${RELIEF_TMP_SIZE:-256m}
     volumes:
       - relief-data:/data
     cap_drop:
