@@ -1,6 +1,8 @@
 """Which host names the server answers: the guard against DNS rebinding."""
 from __future__ import annotations
 
+import base64  # style hash
+import hashlib  # style hash
 from pathlib import Path  # data folder
 
 import pytest  # parameters
@@ -194,6 +196,46 @@ def test_refused_names_cannot_flood_the_log(tmp_path, monkeypatch, caplog):
     clock[0] += 60
     answer(client, "relief.example.org")
     assert "'relief.example.org'" in caplog.records[-1].getMessage()
+
+
+BROWSER_ACCEPT = "text/html,application/xhtml+xml,*/*;q=0.8"  # an opened address
+
+
+@pytest.mark.parametrize(
+    ("root_path", "path"),
+    [("", "/"), ("", "/anything"), ("/relief", "/relief"), ("/relief", "/relief/")],
+)
+def test_a_browser_gets_a_readable_page(tmp_path, root_path, path):
+    """A person reads what happened in two languages, without the name sent."""
+    client = client_of(tmp_path, root_path=root_path)
+    headers = {"host": "evil.example", "accept": BROWSER_ACCEPT}
+    response = client.get(path, headers=headers, follow_redirects=False)
+    assert response.status_code == 421
+    assert response.headers["content-type"].startswith("text/html")
+    page = response.text
+    # Both languages, the way out, and nothing from the request or a script.
+    assert 'lang="de"' in page and 'lang="en"' in page
+    assert "RELIEF_ALLOWED_HOSTS" in page and "betreibt" in page
+    assert "evil" not in page and "<script" not in page
+    # The policy names the one style block of the page, and nothing unsafe.
+    style = page.split("<style>")[1].split("</style>")[0]
+    digest = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+    policy = response.headers["content-security-policy"]
+    assert f"style-src 'self' 'sha256-{digest}'" in policy
+    assert "unsafe" not in policy
+    for name, value in security.SECURITY_HEADERS.items():
+        assert response.headers[name] == value
+
+
+@pytest.mark.parametrize(
+    ("root_path", "path"), [("", "/api/config"), ("/relief", "/relief/api/config")]
+)
+def test_the_api_keeps_its_json(tmp_path, root_path, path):
+    """Also a browser that opens an API address reads the code."""
+    client = client_of(tmp_path, root_path=root_path)
+    headers = {"host": "evil.example", "accept": BROWSER_ACCEPT}
+    response = client.get(path, headers=headers)
+    assert response.json()["error"]["code"] == "unknown_host"
 
 
 def test_a_foreign_name_is_not_redirected(tmp_path):

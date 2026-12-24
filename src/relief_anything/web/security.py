@@ -15,6 +15,8 @@ from urllib.parse import urlsplit  # origin host
 
 from starlette.datastructures import Headers  # repeated header lines
 
+from relief_anything.web.host_page import STYLE_SOURCE
+
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})  # cannot change anything
 # Name or "[address]", with an optional port; nothing in it can backtrack.
 HOST_HEADER = re.compile(r"(\[[^\[\]]*\]|[^:\[\]]*)(?::\d*)?")
@@ -26,7 +28,8 @@ CONTENT_POLICY = "; ".join(
     (
         "default-src 'none'",
         "script-src 'self'",
-        "style-src 'self'",
+        # The second entry is the style block of the page for unknown names.
+        f"style-src 'self' {STYLE_SOURCE}",
         "img-src 'self' blob: data:",
         "connect-src 'self'",
         "base-uri 'none'",

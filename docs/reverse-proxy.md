@@ -4,6 +4,13 @@ The app has no login of its own. On your own computer it listens on
 `127.0.0.1` only. To publish it, put a reverse proxy with authentication (here:
 Authelia) in front of it and do not publish port 8000 itself.
 
+> ### ⚠️ Before you update an existing installation
+> Set `RELIEF_ALLOWED_HOSTS` to your public host name **first**, then update. A
+> proxy that passes the `Host` header on (Caddy, Traefik, the files here) is
+> otherwise refused after the update, also with `RELIEF_TRUSTED_PROXIES` set. A
+> browser then shows the page "This address is not allowed yet"; the API answers
+> `421 unknown_host`. The health check stays green, so it does not show this.
+
 **Careful without compose:** `docker run -p 8000:8000` listens on all
 interfaces, so everybody in your network reaches the app without a login. Write
 `docker run -p 127.0.0.1:8000:8000` instead.

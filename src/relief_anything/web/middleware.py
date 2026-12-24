@@ -12,7 +12,7 @@ from starlette.responses import RedirectResponse  # trailing slash
 
 from relief_anything.runtime.settings import Settings
 from relief_anything.units import MEGABYTE
-from relief_anything.web import bodies, security
+from relief_anything.web import bodies, host_page, security
 
 # Refusals in the shared shape and the server log.
 from relief_anything.web.errors import error_response
@@ -157,7 +157,8 @@ class GuardMiddleware:
             scope: Connection data.
 
         Returns:
-            421 response that names the setting, or None to continue.
+            421 answer that names the setting, a page for a browser and JSON
+            for the API, or None to continue.
         """
         peer = (scope.get("client") or ("unknown", 0))[0]
         headers = Headers(scope=scope)
@@ -165,8 +166,24 @@ class GuardMiddleware:
         for host in security.claimed_hosts(peer, headers, trusted):
             if not security.is_known_host(host, self.allowed_hosts):
                 self._log_refused_host(host)
+                if self._is_page_request(scope, headers):
+                    return host_page.response()
                 return error_response("unknown_host", field=security.HOSTS_SETTING)
         return None
+
+    def _is_page_request(self, scope, headers: Headers) -> bool:
+        """Tell whether a person opened an address in a browser.
+
+        Args:
+            scope: Connection data with the sub path still in place.
+            headers: Request headers.
+
+        Returns:
+            True when HTML is wanted outside the API.
+        """
+        # Programs that call the API keep their JSON, whatever they accept.
+        path = scope["path"].removeprefix(self.settings.root_path)
+        return "text/html" in headers.get("accept", "") and not path.startswith("/api/")
 
     def _log_refused_host(self, host: str) -> None:
         """Tell the operator about a refused name, a few times a minute.

@@ -7,6 +7,16 @@ reliefs. A self-hosted web app in one container. The standard image works withou
 AI; an [optional second image](#photo-ai-optional) can cut out the subject of
 photos. No cloud, no calls to other servers. ([Deutsch](#deutsch))
 
+> ### ⚠️ Updating an installation that people open under a name?
+> If the address is something like `relief.example.org` (reverse proxy, own DNS
+> name), put `RELIEF_ALLOWED_HOSTS=relief.example.org` into `.env` **before** you
+> update. Without it the new version shows only "This address is not allowed yet".
+> IP addresses, `localhost`, names without a dot and `*.local` need nothing.
+>
+> **Vor dem Update:** Öffnen Sie die App unter einem Namen wie
+> `relief.example.org`, dann tragen Sie zuerst `RELIEF_ALLOWED_HOSTS` in `.env`
+> ein. Sonst erscheint danach nur „Diese Adresse ist noch nicht freigeschaltet“.
+
 ![The workspace: live 3D model, colours and download](docs/images/workspace.png)
 
 ## Quick start

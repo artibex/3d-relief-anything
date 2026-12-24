@@ -107,7 +107,9 @@ rebinding. IP addresses, `localhost`, `*.localhost`, `*.local` and names without
 a dot always work; other names need `RELIEF_ALLOWED_HOSTS` (or are the host of an
 entry in `RELIEF_ALLOWED_ORIGINS`). From a trusted proxy both the `Host` and the
 `X-Forwarded-Host` header must be known. Else the answer is 421
-`{"error": {"code": "unknown_host", "field": "RELIEF_ALLOWED_HOSTS"}}`.
+`{"error": {"code": "unknown_host", "field": "RELIEF_ALLOWED_HOSTS"}}`. A request
+outside `/api/` that accepts `text/html` gets a small page in German and English
+instead, with the same status.
 
 ## Request bodies
 
