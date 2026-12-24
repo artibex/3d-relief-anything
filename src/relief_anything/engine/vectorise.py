@@ -229,7 +229,7 @@ def nest_regions(regions: list) -> list:
 
 
 def level_masks(levels: np.ndarray, outline: np.ndarray, px_mm: float,
-                count: int, workers: int = 1) -> list:
+                count: int, workers: int = 1) -> tuple:
     """Complete vector pipeline from the level map to nested masks.
 
     Args:

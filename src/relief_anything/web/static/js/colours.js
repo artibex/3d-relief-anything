@@ -21,8 +21,8 @@ function toHsl([red, green, blue]) {
   const [r, g, b] = [red / 255, green / 255, blue / 255];
   // Extremes of the three channels.
   const high = Math.max(r, g, b);
-  // Lightness is the middle of the extremes.
   const low = Math.min(r, g, b);
+  // Lightness is the middle of the extremes.
   const light = (high + low) / 2;
   const span = high - low;
   // Grey has no hue.

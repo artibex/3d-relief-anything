@@ -1,7 +1,7 @@
 // The model side of the workspace: view switch, live model, view buttons.
 import * as api from "./api.js";
 import { byId, choice, element, showError } from "./dom.js";
-// Messages of the engine and texts of the page.
+// What the engine changed, shown over the model.
 import { setPreviewHints } from "./hints.js";
 import { t } from "./i18n.js";
 // Binary form and live height estimate.
@@ -162,10 +162,9 @@ export function requestSurface(delay) {
   // The old model stays visible while waiting.
   setBusy(true);
   timer = setTimeout(() => {
+    // The timer has fired: nothing is left to flush.
     timer = 0;
-    // The timer has fired and may be set again.
     load();
-  // No timer is left to flush.
   }, delay);
 }
 
