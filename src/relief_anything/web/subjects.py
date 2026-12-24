@@ -20,7 +20,7 @@ from relief_anything.photo_ai.isolated import run_cut_out
 # Refusals become HTTP answers in the routes.
 from relief_anything.web.errors import ApiError
 from relief_anything.web.settings import Settings
-from relief_anything.web.storage import read_json, write_json
+from relief_anything.web.storage import read_json, save_state
 
 LOG = logging.getLogger("relief_anything")  # server log
 STATE_FILE = "subject.json"  # outcome, stored in the upload folder
@@ -98,6 +98,8 @@ class SubjectManager:
         self.changed = threading.Condition()  # guards runs and queue
         self.runs: dict[str, SubjectRun] = {}  # queued and running, by upload
         self.queue: deque[SubjectRun] = deque()
+        # Records that could not be written, by upload; they replace the file.
+        self.unsaved: dict[str, dict] = {}
         self.stopping = False
         self.thread: threading.Thread | None = None
 
@@ -145,7 +147,7 @@ class SubjectManager:
                     step=run.step,
                     queue_position=self.queue.index(run) + 1 if waiting else 0,
                 )
-        record = read_json(folder / STATE_FILE)
+        record = self._stored_record(upload_id, folder)
         # Nobody has asked for this upload yet.
         if record is None:
             return describe()
@@ -239,7 +241,7 @@ class SubjectManager:
         if not self.available():
             # Also for a cut-out made before the feature was switched off.
             raise ReliefError("ai_unavailable")
-        record = read_json(folder / STATE_FILE)
+        record = self._stored_record(folder.name, folder)
         # Only an explicit request starts the model, never a preview.
         if record is None or record["state"] != "done":
             raise ReliefError("subject_not_ready")
@@ -274,11 +276,25 @@ class SubjectManager:
         if self.thread:
             self.thread.join(CANCEL_WAIT_SECONDS)
 
+    def _stored_record(self, upload_id: str, folder: Path) -> dict | None:
+        """Read the outcome of an upload, from memory when writing failed.
+
+        Args:
+            upload_id: Stored upload.
+            folder: Its folder.
+
+        Returns:
+            The record, or None when nobody has asked yet.
+        """
+        with self.changed:
+            record = self.unsaved.get(upload_id)
+        return record or read_json(folder / STATE_FILE)
+
     def _save(self, run: SubjectRun) -> None:
         """Store the state next to the upload, when it still exists.
 
         Args:
-            run: The run.
+            run: The run; the caller holds the lock.
 
         Returns:
             Nothing.
@@ -288,8 +304,11 @@ class SubjectManager:
             "error": run.error,
             "warnings": list(run.warnings),
         }
-        if run.folder.is_dir():
-            write_json(run.folder / STATE_FILE, record)
+        # Memory holds only what the file could not take.
+        if save_state(run.folder / STATE_FILE, record, run.upload_id):
+            self.unsaved.pop(run.upload_id, None)
+        else:
+            self.unsaved[run.upload_id] = record
 
     def _finish(self, run: SubjectRun, state: str, error: str = "") -> None:
         """Record the outcome and release all waiters.
@@ -327,7 +346,11 @@ class SubjectManager:
                 run.state = "running"
                 self._save(run)
             # Outside the lock, so status requests are never blocked.
-            self._run(run)
+            try:
+                self._run(run)
+            except Exception:  # the model thread must survive every failure
+                LOG.exception("cut-out of %s failed unexpectedly", run.upload_id)
+                self._finish(run, "failed", "internal_error")
 
     def _run(self, run: SubjectRun) -> None:
         """Run the model for one upload and record the outcome.

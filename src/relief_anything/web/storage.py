@@ -6,6 +6,7 @@ No part of a path ever comes from the user.
 from __future__ import annotations
 
 import json  # small state files
+import logging  # failed writes
 import os  # atomic replace and timestamps
 import re  # id format
 import secrets  # unguessable ids
@@ -15,6 +16,7 @@ from pathlib import Path  # folders
 
 from relief_anything.web.errors import ApiError  # unknown ids
 
+LOG = logging.getLogger("relief_anything")  # server log
 AREAS = ("uploads", "jobs")  # sub folders of the data folder
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{22}")  # token_urlsafe(16)
 
@@ -32,6 +34,31 @@ def write_json(path: Path, content: dict) -> None:
     draft = path.with_suffix(".tmp")
     draft.write_text(json.dumps(content), encoding="utf-8")
     os.replace(draft, path)
+
+
+def save_state(path: Path, content: dict, item_id: str) -> bool:
+    """Write a state file if its folder still exists, and never fail the caller.
+
+    A full or broken disk must not end a queue thread.
+
+    Args:
+        path: State file inside the folder of an upload or job.
+        content: JSON-serialisable record.
+        item_id: Id that names the record in the log.
+
+    Returns:
+        False when the record could not be written.
+    """
+    try:
+        # A removed upload or job needs no record.
+        if path.parent.is_dir():
+            write_json(path, content)
+    except Exception as error:  # the queues keep the record in memory instead
+        # Only the reason: the message of an OSError carries the whole path.
+        reason = getattr(error, "strerror", None) or type(error).__name__
+        LOG.error("state of %s not written: %s", item_id, reason)
+        return False
+    return True
 
 
 def read_json(path: Path) -> dict | None:

@@ -18,7 +18,7 @@ from relief_anything.web import resources  # core count
 from relief_anything.web.errors import ApiError
 from relief_anything.web.processes import Limits, run_isolated
 from relief_anything.web.settings import Settings
-from relief_anything.web.storage import Storage, read_json, write_json
+from relief_anything.web.storage import Storage, read_json, save_state
 
 # The function a job process runs.
 from relief_anything.web.tasks import build_task
@@ -72,10 +72,10 @@ class Job:
         """Write the state file when the folder still exists.
 
         Returns:
-            Nothing.
+            Nothing; a failed write is logged and the record stays in memory.
         """
-        if self.folder and self.folder.is_dir():
-            write_json(self.folder / STATE_FILE, self.record())
+        if self.folder:
+            save_state(self.folder / STATE_FILE, self.record(), self.job_id)
 
 
 class JobManager:
@@ -306,23 +306,38 @@ class JobManager:
             Nothing.
         """
         while True:
-            with self.changed:
-                while not self.queue and not self.stopping:
-                    # Sleep until a job arrives or the server stops.
-                    self.changed.wait()
-                if self.stopping:
-                    return
-                job = self.queue.popleft()
-                # Counted here so the capacity check sees it at once.
-                job.state = "running"
-                self.running += 1
+            job = self._next_job()
+            if job is None:
+                return
             try:
                 self._build(job)
+            except Exception:  # the queue worker must survive every failure
+                LOG.exception("job %s failed unexpectedly", job.job_id)
+                job.state, job.error = "failed", "internal_error"
+                job.save()
             finally:
                 # Waiters for this job may continue.
                 with self.changed:
                     self.running -= 1
                 job.finished.set()
+
+    def _next_job(self) -> Job | None:
+        """Wait for work and mark the oldest job as running.
+
+        Returns:
+            The job, or None when the server stops.
+        """
+        with self.changed:
+            while not self.queue and not self.stopping:
+                # Sleep until a job arrives or the server stops.
+                self.changed.wait()
+            if self.stopping:
+                return None
+            job = self.queue.popleft()
+            # Counted here so the capacity check sees it at once.
+            job.state = "running"
+            self.running += 1
+        return job
 
     def _build(self, job: Job) -> None:
         """Run one job in its process tree and record the outcome.
