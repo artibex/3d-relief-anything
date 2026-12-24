@@ -12,12 +12,14 @@ import re  # id format
 import secrets  # unguessable ids
 import shutil  # remove folders
 import time  # ages
+from contextlib import suppress  # folders of another owner
 from pathlib import Path  # folders
 
 from relief_anything.web.errors import ApiError  # unknown ids
 
 LOG = logging.getLogger("relief_anything")  # server log
 AREAS = ("uploads", "jobs")  # sub folders of the data folder
+FOLDER_MODE = 0o700  # only the account of the server gets in
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{22}")  # token_urlsafe(16)
 
 
@@ -111,7 +113,10 @@ class Storage:
         self.root = root.resolve()
         for area in AREAS:
             folder = self.root / area
-            folder.mkdir(parents=True, exist_ok=True)
+            folder.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
+            # Also closes folders of earlier versions; another owner's stay.
+            with suppress(OSError):
+                folder.chmod(FOLDER_MODE)
             # A volume of another user would only fail at the first upload.
             if not os.access(folder, os.W_OK):
                 raise PermissionError(f"data folder is not writable: {folder}")
@@ -127,7 +132,8 @@ class Storage:
         """
         item_id = secrets.token_urlsafe(16)
         folder = self.root / area / item_id
-        folder.mkdir()
+        # Other accounts of the machine see neither ids nor files.
+        folder.mkdir(mode=FOLDER_MODE)
         # The id is all a client ever learns.
         return item_id, folder
 

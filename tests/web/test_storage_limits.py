@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import os  # age a folder
 import time  # current time
+from pathlib import Path  # folders
+
+from relief_anything.web.storage import Storage
 
 # Helpers of the API tests.
 from .test_api import error_code, running_app, upload
@@ -25,6 +28,30 @@ def test_a_full_store_refuses_instead_of_deleting_young_results(tmp_path):
         os.utime(result, (aged, aged))
         assert upload(client).status_code == 201
         assert not result.exists()
+
+
+def others_may_read(folder: Path) -> bool:
+    """Say whether other accounts get into a folder. Args: folder. Returns: bool."""
+    return bool(folder.stat().st_mode & 0o077)
+
+
+def test_other_accounts_cannot_look_into_the_data_folder(tmp_path):
+    """Uploads and results of a local run stay private, also in old folders."""
+    data = tmp_path / "data"
+    # A folder left by an earlier version, open to everybody.
+    (data / "uploads").mkdir(parents=True)
+    (data / "uploads").chmod(0o755)
+    # The usual mask, under which new folders would be readable by all.
+    previous = os.umask(0o022)
+    # The mask belongs to the whole test process and is put back at once.
+    try:
+        storage = Storage(data)
+        _, job = storage.create("jobs")
+    finally:
+        os.umask(previous)
+    # The area that existed, the new area and the new job folder.
+    for folder in (data / "uploads", data / "jobs", job):
+        assert not others_may_read(folder), folder
 
 
 def test_expired_folders_go_whatever_the_minimum_age(tmp_path):
