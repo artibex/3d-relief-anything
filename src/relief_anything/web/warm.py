@@ -24,17 +24,15 @@ from relief_anything.web.errors import ApiError
 from relief_anything.web.processes import (
     MEMORY_CHECK_SECONDS,
     POLL_SECONDS,
-    Limits,
-    apply_limits,
     kill_process,
     process_tree,
     resident_mb,
     run_task,
-    watch_parent,
 )
 
 # Limits of the previews.
 from relief_anything.web.settings import Settings
+from relief_anything.web.worker_setup import Limits, apply_limits, watch_parent
 
 MAX_CALLS = 200  # a worker is replaced afterwards, so nothing piles up
 BUSY_RETRY_SECONDS = 2  # advice to a client that found the queue full

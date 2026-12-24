@@ -7,7 +7,6 @@ kill ends only that process and arrives as an error code.
 from __future__ import annotations
 
 import threading  # cancel event
-from contextlib import suppress  # best effort setting
 from pathlib import Path  # files
 
 from relief_anything.build import Backends, load_backend
@@ -19,7 +18,6 @@ from relief_anything.web.settings import Settings
 OUTPUT_FILE_MB = 64  # largest cut-out PNG: 3000 x 3000 RGBA is 36 MB raw
 # The allocators of the runtime reserve more address space than they use.
 DATA_FACTOR = 2
-OOM_SCORE_PATH = Path("/proc/self/oom_score_adj")  # who the kernel kills first
 
 
 def cut_out_task(
@@ -43,9 +41,6 @@ def cut_out_task(
     Returns:
         Warning codes of photo_ai.cut_out.
     """
-    # Under memory pressure the kernel shall take this process, not the server.
-    with suppress(OSError):
-        OOM_SCORE_PATH.write_text("1000")
     backend = load_backend(backends.photo_ai)
     return backend.cut_out(
         source,

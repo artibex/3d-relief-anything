@@ -12,32 +12,30 @@ from __future__ import annotations
 
 import math  # "no deadline" value
 import multiprocessing  # spawn context and pipes
-import os  # process groups and environment
+import os  # process groups
 import pickle  # task payload, loaded after the thread limits are set
-import resource  # per-process memory and file limits
+import resource  # page size
 import signal  # forced kill
-import threading  # parent watchdog and cancel events
+import threading  # cancel events
 import time  # deadlines
 import traceback  # unexpected errors go to the server log
 from collections import defaultdict, deque  # process tree and task queue
 from collections.abc import Callable  # types of callbacks
 from contextlib import suppress  # processes that are already gone
-from dataclasses import dataclass  # task and limit records
+from dataclasses import dataclass  # task record
 from multiprocessing.connection import wait  # sleep until a worker speaks
 
-# Environment variables that size the thread pools of OpenMP, BLAS and OpenCV.
-THREAD_VARIABLES = (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-    "OPENCV_FOR_THREADS_NUM",
+# What a worker does to itself, shared with the warm workers.
+from relief_anything.web.worker_setup import (
+    MEGABYTE,
+    Limits,
+    apply_limits,
+    watch_parent,
 )
-MEGABYTE = 1024 * 1024  # bytes per megabyte
+
 POLL_SECONDS = 0.1  # reaction time for cancel and time limit
 MEMORY_CHECK_SECONDS = 0.25  # reading /proc costs more than a poll
 EXIT_GRACE_SECONDS = 5.0  # time to leave after the result was sent
-PARENT_CHECK_SECONDS = 0.5  # how fast orphans notice their loss
 
 
 @dataclass(frozen=True)
@@ -47,16 +45,6 @@ class Task:
     target: Callable  # called as target(report, *args)
     args: tuple = ()
     threads: int = 1  # size of the numeric thread pools in the worker
-
-
-@dataclass(frozen=True)
-class Limits:
-    """Bounds of one supervised run; 0 means unlimited."""
-
-    timeout_s: float = 0
-    memory_mb: int = 0  # resident memory of all workers and their children
-    file_mb: int = 0  # largest file a worker may write
-    data_factor: int = 4  # kernel limit / memory_mb; threads reserve unused memory
 
 
 def process_tree(root_pid: int) -> list[int]:
@@ -100,66 +88,6 @@ def resident_mb(pids: list[int]) -> int:
             with open(f"/proc/{pid}/statm", "rb") as statm_file:
                 pages += int(statm_file.read().split()[1])
     return pages * resource.getpagesize() // MEGABYTE
-
-
-def watch_parent(parent_pid: int, own_group: bool) -> None:
-    """End this worker when the process that started it has gone.
-
-    Args:
-        parent_pid: Process id of the supervisor.
-        own_group: True when this worker leads a process group.
-
-    Returns:
-        Nothing; a daemon thread does the watching.
-    """
-
-    def watch() -> None:
-        """Wait for the parent to disappear and leave.
-
-        Returns:
-            Never; the process ends.
-        """
-        while os.getppid() == parent_pid:
-            time.sleep(PARENT_CHECK_SECONDS)
-        # A group leader takes its grandchildren with it.
-        if own_group:
-            os.killpg(0, signal.SIGKILL)
-        os._exit(1)
-
-    threading.Thread(target=watch, daemon=True).start()
-
-
-def apply_limits(limits: Limits, threads: int) -> None:
-    """Set resource limits and thread pool sizes of the current worker.
-
-    Args:
-        limits: Bounds of the run.
-        threads: Cores this worker may use.
-
-    Returns:
-        Nothing.
-    """
-    # Libraries read these when they are imported, which happens later.
-    for name in THREAD_VARIABLES:
-        os.environ[name] = str(threads)
-    # A crashed worker must not write a core dump into the data folder.
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    wanted = {
-        resource.RLIMIT_DATA: limits.memory_mb * limits.data_factor,
-        resource.RLIMIT_FSIZE: limits.file_mb,
-    }
-    for kind, megabytes in wanted.items():
-        if not megabytes:
-            continue
-        hard = resource.getrlimit(kind)[1]
-        # Limits are given in bytes.
-        bytes_wanted = megabytes * MEGABYTE
-        # A lower hard limit of the host wins over the setting.
-        if hard != resource.RLIM_INFINITY:
-            bytes_wanted = min(bytes_wanted, hard)
-        resource.setrlimit(kind, (bytes_wanted, hard))
-    # An oversized file then raises OSError instead of killing the process.
-    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
 
 
 def run_task(payload: bytes, report: Callable) -> tuple:
