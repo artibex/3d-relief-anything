@@ -1,7 +1,7 @@
 // Entry point: the two screens, the image input and what each change sets off.
 import * as api from "./api.js";
 import { onControlChange, refreshControls, renderControls, setUpControls } from "./controls.js";
-import { announce, byId, clearError, showError, showWarnings } from "./dom.js";
+import { announce, byId, clearError, MEGABYTE, showError, showWarnings } from "./dom.js";
 // Language switch and static texts.
 import { currentLanguage, onLanguageChange, setLanguage, t, translatePage } from "./i18n.js";
 import { closeColour, onPaletteChange, renderPalette } from "./palette.js";
@@ -11,12 +11,11 @@ import * as stage from "./stage.js";
 import { closeSubject, openSubject, setSubjectAvailable, setUpSubject } from "./subject.js";
 // Colour row below the preview switch.
 import {
-  canUndo, currentPrinter, DEFAULTS, model, rememberPrinter, remember, resetHistory, undo,
-  usePalette,
+  canUndo, currentPrinter, DEFAULT_PRINTER, DEFAULTS, model, rememberPrinter, remember,
+  resetHistory, undo, usePalette,
 // Values, palette and history.
 } from "./state.js";
 
-const DEFAULTS_PRINTER = "bambu_p2s"; // the server's default as well
 const PAUSE_MS = 250; // quiet time while dragging before the server is asked
 const RELEASE_MS = 40; // a finished choice is sent almost at once
 const ANALYSIS_PAUSE_MS = 400; // the colour analysis is the slower request
@@ -200,7 +199,7 @@ async function takeFile(file) {
   // Unknown until the server answered.
   const limit = config?.max_upload_mb;
   // Refusing here saves uploading a file the server will not take.
-  if (limit && file.size > limit * 1024 * 1024) {
+  if (limit && file.size > limit * MEGABYTE) {
     showError({ code: "file_too_large" });
     return;
   }
@@ -378,7 +377,7 @@ async function loadServerData() {
   setSubjectAvailable(answer.photo_ai);
   model.printers = (await api.getPrinters()).printers;
   // A remembered printer may be gone after an update.
-  if (!currentPrinter()) model.values.printer_id = DEFAULTS_PRINTER;
+  if (!currentPrinter()) model.values.printer_id = DEFAULT_PRINTER;
   config = answer;
   // The upload limit is shown before anything is chosen.
   writeLimits();

@@ -5,15 +5,18 @@ millimetres unless the name says otherwise; the values come from the
 printed and verified reference generator (Bavarian and other arms).
 """
 
+# One limit for the upload check and the engine, kept next to the scanner.
+from relief_anything.svg_scan import MAX_SVG_BYTES as MAX_SVG_BYTES  # vector files
+from relief_anything.units import MEGABYTE  # bytes per megabyte
+
 # --- input limits (checked before the image is decoded) ------------------
-MAX_INPUT_BYTES = 40 * 1024 * 1024  # larger raster files are refused
-MAX_SVG_BYTES = 5 * 1024 * 1024  # vector files are small by nature
+MAX_INPUT_BYTES = 40 * MEGABYTE  # larger raster files are refused
 MAX_INPUT_PIXELS = 40_000_000  # decompression bomb guard
 MIN_INPUT_PX = 16  # shorter sides hold no printable motif
 SVG_RASTER_PX = 3000  # long side of a rasterised SVG
 
 # --- cache of repeated work (per process) --------------------------------
-CACHE_MAX_BYTES = 192 * 1024 * 1024  # arrays of all entries together
+CACHE_MAX_BYTES = 192 * MEGABYTE  # arrays of all entries together
 CACHE_MAX_ENTRIES = 32  # uploads, studies and reduced plate maps
 
 # --- working resolution ---------------------------------------------------

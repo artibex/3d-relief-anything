@@ -1,6 +1,7 @@
 // Small DOM helpers and the messages that screen readers announce.
 import { codeText, t } from "./i18n.js";
 
+export const MEGABYTE = 1024 * 1024; // bytes per megabyte
 export const byId = (id) => document.getElementById(id);
 
 // Create an element; "text", "className" and "on*" are handled specially.
@@ -68,7 +69,7 @@ export function showWarnings(list, codes) {
 }
 
 export function fileSize(bytes) {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} kB`;
+  if (bytes < MEGABYTE) return `${Math.max(1, Math.round(bytes / 1024))} kB`;
   // One decimal is enough for large files.
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / MEGABYTE).toFixed(1)} MB`;
 }

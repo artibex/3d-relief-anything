@@ -216,7 +216,8 @@ def check_palette(palette: tuple) -> None:
         None; raises ReliefError.
     """
     if not MIN_COLOURS <= len(palette) <= MAX_COLOURS:  # printable filament count
-        raise ReliefError("invalid_request", "palette needs 2 to 8 colours")
+        wanted = f"palette needs {MIN_COLOURS} to {MAX_COLOURS} colours"
+        raise ReliefError("invalid_request", wanted)
     for colour in palette:  # every entry must be a colour
         if not isinstance(colour, PaletteColour):
             raise ReliefError("invalid_request", "palette entry")

@@ -86,31 +86,33 @@ class ReliefRequestIn(StrictModel):
         list[PaletteColourIn],
         Field(min_length=MIN_COLOURS, max_length=MAX_COLOURS),
     ]
-    printer_id: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,60}$")] = "bambu_p2s"
+    printer_id: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,60}$")] = (
+        ReliefRequest.printer_id
+    )
     bed_mm: tuple[BedSide, BedSide] | None = None
-    # What to build and at which sizes.
+    # What to build and at which sizes; all defaults are those of the contract.
     variants: Annotated[
         list[VariantId], Field(min_length=1, max_length=len(VARIANTS))
     ] = list(VARIANTS)
     long_sides_mm: Annotated[
         list[LongSide], Field(min_length=1, max_length=MAX_SIZES)
-    ] = [160.0]
-    mode: ImageMode = "auto"
-    background: BackgroundMode = "auto"
+    ] = list(ReliefRequest.long_sides_mm)
+    mode: ImageMode = ReliefRequest.mode
+    background: BackgroundMode = ReliefRequest.background
     # Shape of the plate and its border.
-    outline: OutlineShape = "motif"
-    margin_mm: within_limits("margin_mm") = 4.0
-    frame_mm: within_limits("frame_mm") = 0.0
-    base_mm: within_limits("base_mm") = 2.0
+    outline: OutlineShape = ReliefRequest.outline
+    margin_mm: within_limits("margin_mm") = ReliefRequest.margin_mm
+    frame_mm: within_limits("frame_mm") = ReliefRequest.frame_mm
+    base_mm: within_limits("base_mm") = ReliefRequest.base_mm
     # Printability and surface.
-    min_feature_mm: within_limits("min_feature_mm") = 0.45
-    texture_mm: within_limits("texture_mm") = 0.6
-    relief_scale: within_limits("relief_scale") = 1.0
-    first_layer_mm: within_limits("first_layer_mm") = 0.2
+    min_feature_mm: within_limits("min_feature_mm") = ReliefRequest.min_feature_mm
+    texture_mm: within_limits("texture_mm") = ReliefRequest.texture_mm
+    relief_scale: within_limits("relief_scale") = ReliefRequest.relief_scale
+    first_layer_mm: within_limits("first_layer_mm") = ReliefRequest.first_layer_mm
     # Thinner layers give finer height steps.
-    layer_mm: within_limits("layer_mm") = 0.12
+    layer_mm: within_limits("layer_mm") = ReliefRequest.layer_mm
     # Layer heights of the two print methods.
-    parts_layer_mm: within_limits("parts_layer_mm") = 0.2
+    parts_layer_mm: within_limits("parts_layer_mm") = ReliefRequest.parts_layer_mm
 
     def to_contract(self) -> ReliefRequest:
         """Convert to the shared type, without repeated sizes or variants.
@@ -132,8 +134,8 @@ class AnalysisIn(StrictModel):
 
     # A plain int, because query parameters arrive as text; 0 = automatic.
     max_colours: Annotated[int, Field(ge=0, le=MAX_COLOURS)] = 0
-    mode: ImageMode = "auto"
-    background: BackgroundMode = "auto"
+    mode: ImageMode = AnalyzeOptions.mode
+    background: BackgroundMode = AnalyzeOptions.background
 
     @field_validator("max_colours")
     @classmethod
@@ -147,7 +149,7 @@ class AnalysisIn(StrictModel):
             The value.
         """
         if 0 < value < MIN_COLOURS:
-            raise ValueError("use 0 or at least 2 colours")
+            raise ValueError(f"use 0 or at least {MIN_COLOURS} colours")
         return value
 
     def to_contract(self) -> AnalyzeOptions:

@@ -6,7 +6,6 @@ No part of a path ever comes from the user.
 from __future__ import annotations
 
 import json  # small state files
-import logging  # failed writes
 import os  # atomic replace and timestamps
 import re  # id format
 import secrets  # unguessable ids
@@ -16,8 +15,8 @@ from contextlib import suppress  # folders of another owner
 from pathlib import Path  # folders
 
 from relief_anything.web.errors import ApiError  # unknown ids
+from relief_anything.web.log import LOG  # failed writes
 
-LOG = logging.getLogger("relief_anything")  # server log
 AREAS = ("uploads", "jobs")  # sub folders of the data folder
 FOLDER_MODE = 0o700  # only the account of the server gets in
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{22}")  # token_urlsafe(16)

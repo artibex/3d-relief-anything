@@ -17,6 +17,8 @@ from contextlib import suppress  # best effort setting
 from dataclasses import dataclass  # limit record
 from pathlib import Path  # kernel file
 
+from relief_anything.units import MEGABYTE  # bytes per megabyte
+
 # Environment variables that size the thread pools of OpenMP, BLAS and OpenCV.
 THREAD_VARIABLES = (
     "OMP_NUM_THREADS",
@@ -25,7 +27,6 @@ THREAD_VARIABLES = (
     "NUMEXPR_NUM_THREADS",
     "OPENCV_FOR_THREADS_NUM",
 )
-MEGABYTE = 1024 * 1024  # bytes per megabyte
 PARENT_CHECK_SECONDS = 0.5  # how fast orphans notice their loss
 OOM_SCORE_PATH = Path("/proc/self/oom_score_adj")  # who the kernel kills first
 WORKER_OOM_SCORE = 1000  # the highest score: workers go before the server

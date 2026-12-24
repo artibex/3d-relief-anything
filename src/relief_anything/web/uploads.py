@@ -21,9 +21,9 @@ from relief_anything.svg_scan import (
     root_name,
     scan_svg,
 )
+from relief_anything.units import MEGABYTE
 from relief_anything.web.errors import ApiError  # refusals
 
-MEGABYTE = 1024 * 1024  # bytes per megabyte
 # File suffix of every accepted kind; the engine reads by this suffix.
 SUFFIXES = {"png": ".png", "jpeg": ".jpg", "webp": ".webp", "svg": ".svg"}
 # Every pattern here must stay linear: it sees upload content in the web process.

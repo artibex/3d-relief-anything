@@ -9,9 +9,10 @@ import math  # rounding of fractional CPU quotas
 import os  # CPU affinity of this process
 from pathlib import Path  # cgroup and proc files
 
+from relief_anything.units import MEGABYTE  # bytes per megabyte
+
 CGROUP_ROOT = Path("/sys/fs/cgroup")  # the container's own control group
 MEMINFO_PATH = Path("/proc/meminfo")  # memory figures of the kernel
-MEGABYTE = 1024 * 1024  # bytes per megabyte
 
 
 def _read_text(path: Path) -> str:

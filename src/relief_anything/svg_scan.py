@@ -15,7 +15,9 @@ from xml.parsers import expat  # streaming XML parser
 
 from PIL import Image  # picture headers
 
-MAX_SVG_BYTES = 5 * 1024 * 1024  # equal to the engine's limit, a test compares them
+from relief_anything.units import MEGABYTE  # bytes per megabyte
+
+MAX_SVG_BYTES = 5 * MEGABYTE  # for the upload check and, through it, the engine
 MAX_ELEMENTS = 200_000  # far above real drawings, small enough for a tree
 MAX_DEPTH = 256  # deeper trees overflow recursive serialisers
 SVG_ROOTS = ("svg", "svg:svg")  # accepted names of the root element

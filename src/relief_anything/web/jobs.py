@@ -5,7 +5,6 @@ runs in its own process tree; its state survives a restart in job.json.
 """
 from __future__ import annotations
 
-import logging  # failures for the operator
 import shutil  # copy the image into the job
 import threading  # queue workers
 from collections import deque  # waiting jobs
@@ -17,13 +16,15 @@ from relief_anything.contracts import ReliefError, ReliefRequest
 from relief_anything.runtime import resources  # core count
 from relief_anything.runtime.processes import Limits, run_isolated
 from relief_anything.runtime.settings import Settings
+
+# What the queue needs of the web package.
 from relief_anything.web.errors import ApiError
+from relief_anything.web.log import LOG
 from relief_anything.web.storage import Storage, read_json, save_state
 
 # The function a job process runs.
 from relief_anything.web.tasks import build_task
 
-LOG = logging.getLogger("relief_anything")  # server log
 STATE_FILE = "job.json"  # persisted job record
 ACTIVE_STATES = ("queued", "running")
 CANCEL_WAIT_SECONDS = 10.0  # a kill takes far less

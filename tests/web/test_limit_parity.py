@@ -161,9 +161,30 @@ def test_cli_offers_every_colour_count():
     """The colour choices of the command line are the range of the contract."""
     lowest, highest = (int(edge) for edge in LIMITS["colours"])
     assert cli_accepts("--colours", lowest) and cli_accepts("--colours", highest)
-    # The choices are written out in the parser, so both neighbours are tried.
+    # The choices are a range of the contract, so both neighbours are tried.
     assert not cli_accepts("--colours", lowest - 1)
     assert not cli_accepts("--colours", highest + 1)
+
+
+def test_the_page_starts_with_the_defaults_of_the_contract():
+    """A script cannot import Python, so its copies of the defaults are compared."""
+    script = (STATIC_DIR / "js" / "state.js").read_text()
+    printers = re.findall(r'DEFAULT_PRINTER = "(\w+)"', script)
+    assert printers == [ReliefRequest.printer_id]
+    # One "name: value," line per setting inside the object.
+    block = script.split("export const DEFAULTS", 1)[1].split("});", 1)[0]
+    copies = dict(re.findall(r'^  (\w+): "?([\w.]+)"?,', block, re.M))
+    # The page calls the one long side "size_mm"; its variant list is a name.
+    assert float(copies.pop("size_mm")) == ReliefRequest.long_sides_mm[0]
+    assert copies.pop("variants") == "VARIANTS"
+    shared = [name for name in copies if name in ReliefRequest.__dataclass_fields__]
+    # Fewer would mean that the block was not read.
+    assert len(shared) >= 12
+    for name in shared:
+        wanted = getattr(ReliefRequest, name)
+        # Numbers are compared as numbers: the script writes 4 for 4.0.
+        same = type(wanted)(copies[name]) == wanted
+        assert same, name
 
 
 def test_page_keeps_no_bounds_of_its_own():

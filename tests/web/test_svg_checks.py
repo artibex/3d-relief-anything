@@ -197,7 +197,7 @@ def test_oversize_documents_are_refused_before_parsing(monkeypatch):
     # Any parse attempt fails the test.
     monkeypatch.setattr(uploads, "scan_svg", never)
     limit = engine_settings.MAX_SVG_BYTES
-    assert uploads.MAX_SVG_BYTES == limit
+    assert limit == 5 * 1024 * 1024
     # One document just past the common limit.
     content = f"<svg {NS}>".encode() + b" " * limit + b"</svg>"
     assert refusal_of(content) == "file_too_large"

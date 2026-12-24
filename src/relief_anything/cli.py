@@ -12,9 +12,9 @@ import sys  # exit status and error output
 import tempfile  # cut-out of one build
 from dataclasses import replace  # apply options to the settings
 from pathlib import Path  # files
+from typing import get_args  # the choices behind the contract's types
 
 PROGRAM = "relief-anything"  # name in help texts
-VARIANT_CHOICES = ("two", "swap", "parts")  # same ids as contracts.VARIANTS
 
 
 def _sizes(text: str) -> list[float]:
@@ -108,55 +108,78 @@ def _add_build_options(parser: argparse.ArgumentParser) -> None:
     Returns:
         Nothing.
     """
-    from relief_anything.contracts import LIMITS  # shared with page and server
+    # Choices and defaults are the ones of the contract, shared with the web side.
+    from relief_anything.contracts import (
+        LIMITS,
+        MAX_COLOURS,
+        MIN_COLOURS,
+        VARIANTS,
+        BackgroundMode,
+        ImageMode,
+        OutlineShape,
+        ReliefRequest,
+    )
 
     parser.add_argument("image", type=Path, help="PNG, JPG, WebP or SVG file")
     parser.add_argument("--out", type=Path, required=True, help="output folder")
-    parser.add_argument("--printer", default="bambu_p2s", help="see 'printers'")
+    parser.add_argument(
+        "--printer", default=ReliefRequest.printer_id, help="see 'printers'"
+    )
     # Printer and its bed.
     parser.add_argument("--bed", type=_bed, help="bed of --printer custom, 220x220")
+    default_size = ReliefRequest.long_sides_mm[0]
     parser.add_argument(
         "--size",
         type=_sizes,
         action="extend",
-        help="long side in mm, repeatable (default 160)",
+        help=f"long side in mm, repeatable (default {default_size:g})",
     )
+    # Without --variant all three are built.
     parser.add_argument(
         "--variant",
-        choices=VARIANT_CHOICES,
+        choices=VARIANTS,
         action="append",
         help="repeatable (default all three)",
     )
+    colour_counts = range(MIN_COLOURS, MAX_COLOURS + 1)
     parser.add_argument(
-        "--colours", type=int, choices=range(2, 9), help="default automatic"
+        "--colours", type=int, choices=colour_counts, help="default automatic"
     )
     # How the image is read.
-    parser.add_argument("--mode", choices=("auto", "flat", "photo"), default="auto")
+    parser.add_argument(
+        "--mode", choices=get_args(ImageMode), default=ReliefRequest.mode
+    )
     parser.add_argument(
         "--background",
-        choices=("auto", "keep", "remove", "subject"),
-        default="auto",
+        choices=get_args(BackgroundMode),
+        default=ReliefRequest.background,
         help="subject: cut out the main subject (needs RELIEF_PHOTO_AI_MODEL)",
     )
+    # Border and rim around the motif.
     parser.add_argument(
-        "--outline",
-        choices=("motif", "rectangle", "rounded", "circle"),
-        default="motif",
+        "--outline", choices=get_args(OutlineShape), default=ReliefRequest.outline
     )
-    parser.add_argument("--margin", type=float, default=4.0, help="border in mm")
+    parser.add_argument(
+        "--margin", type=float, default=ReliefRequest.margin_mm, help="border in mm"
+    )
     # Shape of the plate.
-    parser.add_argument("--frame", type=float, default=0.0, help="raised rim in mm")
+    parser.add_argument(
+        "--frame", type=float, default=ReliefRequest.frame_mm, help="raised rim in mm"
+    )
+    # The two shaping values the engine bounds; argparse refuses them early.
+    lowest, highest = LIMITS["texture_mm"]
     parser.add_argument(
         "--texture",
-        type=_bounded(*LIMITS["texture_mm"]),
-        default=0.6,
-        help="surface structure in mm, 0 to 1.5 (0 = flat)",
+        type=_bounded(lowest, highest),
+        default=ReliefRequest.texture_mm,
+        help=f"surface structure in mm, {lowest:g} to {highest:g} (0 = flat)",
     )
+    lowest, highest = LIMITS["relief_scale"]
     parser.add_argument(
         "--relief",
-        type=_bounded(*LIMITS["relief_scale"]),
-        default=1.0,
-        help="relief height factor, 1 to 3",
+        type=_bounded(lowest, highest),
+        default=ReliefRequest.relief_scale,
+        help=f"relief height factor, {lowest:g} to {highest:g}",
     )
 
 
@@ -336,7 +359,9 @@ def build_files(arguments: argparse.Namespace, backends, image: Path) -> int:
         printer_id=arguments.printer,
         bed_mm=arguments.bed,
         variants=tuple(dict.fromkeys(arguments.variant or VARIANTS)),
-        long_sides_mm=tuple(dict.fromkeys(arguments.size or [160.0])),
+        long_sides_mm=tuple(
+            dict.fromkeys(arguments.size or ReliefRequest.long_sides_mm)
+        ),
         mode=arguments.mode,
         background=arguments.background,
         outline=arguments.outline,

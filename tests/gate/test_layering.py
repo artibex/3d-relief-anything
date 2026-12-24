@@ -17,9 +17,9 @@ PACKAGE = "relief_anything"
 MAY_USE_WEB = {("relief_anything.cli", "serve")}
 # Layer -> the parts of the package it may import, besides itself.
 ALLOWED = {
-    "engine": {"contracts", "svg_scan"},
-    "export": {"contracts"},
-    "runtime": {"contracts"},
+    "engine": {"contracts", "svg_scan", "units"},
+    "export": {"contracts", "units"},
+    "runtime": {"contracts", "units"},
 }
 
 

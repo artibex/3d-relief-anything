@@ -7,7 +7,6 @@ next to the upload, so the model runs once per upload.
 """
 from __future__ import annotations
 
-import logging  # failures for the operator
 import threading  # the single model thread
 from collections import deque  # waiting uploads
 from dataclasses import dataclass, field  # one run
@@ -21,15 +20,16 @@ from relief_anything.runtime.settings import Settings
 
 # Refusals become HTTP answers in the routes.
 from relief_anything.web.errors import ApiError
+
+# A cut-out has the same life cycle as a build, so it shares these two values.
+from relief_anything.web.jobs import ACTIVE_STATES, CANCEL_WAIT_SECONDS
+from relief_anything.web.log import LOG
 from relief_anything.web.storage import read_json, save_state
 
-LOG = logging.getLogger("relief_anything")  # server log
 STATE_FILE = "subject.json"  # outcome, stored in the upload folder
 CUT_OUT_FILE = "subject.png"  # the cut-out, next to the upload
 QUEUE_LENGTH = 3  # runs waiting behind the active one
 QUEUE_RETRY_SECONDS = 60  # one run takes up to about a minute
-ACTIVE_STATES = ("queued", "running")
-CANCEL_WAIT_SECONDS = 10.0  # a kill takes far less
 
 
 @dataclass(eq=False)

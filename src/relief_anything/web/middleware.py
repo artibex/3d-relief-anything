@@ -4,7 +4,6 @@ Usage: ``app.add_middleware(GuardMiddleware, settings=settings)``.
 """
 from __future__ import annotations
 
-import logging  # unexpected errors
 import re  # routes with their own budget
 from urllib.parse import urlsplit  # hosts of allowed origins
 
@@ -12,14 +11,16 @@ from starlette.datastructures import Headers, MutableHeaders  # header access
 from starlette.responses import RedirectResponse  # trailing slash
 
 from relief_anything.runtime.settings import Settings
+from relief_anything.units import MEGABYTE
 from relief_anything.web import bodies, security
-from relief_anything.web.errors import error_response
 
-LOG = logging.getLogger("relief_anything")  # server log
+# Refusals in the shared shape and the server log.
+from relief_anything.web.errors import error_response
+from relief_anything.web.log import LOG
+
 CLIENT_SCOPE_KEY = "relief.client"  # where the routes find the budget key
 LOGGED_HOST_LENGTH = 100  # enough to recognise a host name
 UPLOAD_RETRY_SECONDS = 5  # advice when every upload slot is taken
-MEGABYTE = 1024 * 1024  # bytes per megabyte
 JSON_BODY_LIMIT = 64 * 1024  # largest settings body
 FORM_OVERHEAD = 64 * 1024  # multipart framing around the image
 UPLOAD_PATH = "/api/uploads"  # the only route with a large body

@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio  # periodic cleanup
 import contextlib  # cancelled task at shutdown
 import importlib.util  # is the engine installed?
-import logging  # server log
 from contextlib import asynccontextmanager  # start and stop
 from dataclasses import asdict  # printers as JSON
 from importlib.metadata import version  # own version
@@ -25,8 +24,11 @@ from relief_anything.contracts import LIMITS, ReliefError
 # Settings come from the shared runtime, the routes and their parts from here.
 from relief_anything.runtime.settings import Settings
 from relief_anything.web import routes_jobs, routes_subject, routes_uploads
+
+# Error shape, build queue and log.
 from relief_anything.web.errors import ApiError, error_response
 from relief_anything.web.jobs import JobManager
+from relief_anything.web.log import LOG
 
 # The guard around all routes and the shared state behind them.
 from relief_anything.web.middleware import GuardMiddleware
@@ -37,7 +39,6 @@ from relief_anything.web.storage import Storage
 from relief_anything.web.subjects import SubjectManager
 from relief_anything.web.warm import PreviewPool
 
-LOG = logging.getLogger("relief_anything")  # server log
 STATIC_DIR = Path(__file__).parent / "static"  # page, scripts, styles
 # Codes for errors raised by the framework itself.
 CODE_BY_STATUS = {404: "not_found", 405: "invalid_request", 400: "invalid_request"}

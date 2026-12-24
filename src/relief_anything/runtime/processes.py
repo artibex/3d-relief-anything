@@ -27,12 +27,8 @@ from multiprocessing.connection import wait  # sleep until a worker speaks
 from typing import TYPE_CHECKING  # names used in annotations only
 
 # What a worker does to itself, shared with the warm workers.
-from relief_anything.runtime.worker_setup import (
-    MEGABYTE,
-    Limits,
-    apply_limits,
-    watch_parent,
-)
+from relief_anything.runtime.worker_setup import Limits, apply_limits, watch_parent
+from relief_anything.units import MEGABYTE  # bytes per megabyte
 
 if TYPE_CHECKING:  # the module imports numpy
     from relief_anything.contracts import ReliefError
