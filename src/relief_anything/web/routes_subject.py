@@ -8,7 +8,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request  # routing
 
 from relief_anything.web.errors import ApiError
-from relief_anything.web.routes_uploads import client_of, find_upload
+from relief_anything.web.routes_uploads import find_upload
 from relief_anything.web.services import services_of
 
 # One cut-out per upload, so it is a sub resource of the upload.
@@ -36,7 +36,7 @@ def start_subject(request: Request, upload_id: str) -> dict:
     image, _ = find_upload(services, upload_id)
     # The cut-out is one more file in the data folder; its upload has to stay.
     with services.storage.held(image.parent):
-        services.ensure_space(client_of(request))
+        services.ensure_space()
         return services.subjects.request(upload_id, image.parent, image)
 
 

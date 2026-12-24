@@ -215,14 +215,15 @@ Environment variables; with compose put them into a `.env` file next to
 | `RELIEF_PHOTO_AI_MEMORY_MB` | `7500` | free memory a cut-out needs; refused below that |
 | `RELIEF_PHOTO_AI_TIMEOUT_S` | `300` | longest cut-out |
 
-**When the data folder fills up.** One client address may keep half of
-`RELIEF_DATA_MAX_MB`; beyond that its own oldest uploads and results are deleted,
-and its newest one stays. When the whole folder is full, the oldest go first once
-they are 15 minutes old (before that uploads get 507). Age counts from creation,
-not from the last use; running builds are never deleted. Behind a container
-network all users may share one address and therefore one half: set
-`RELIEF_TRUSTED_PROXIES` to tell them apart. Who owns what is kept in memory only,
-so after a restart only the 15-minute rule applies to older data.
+**When the data folder fills up.** While there is room below
+`RELIEF_DATA_MAX_MB`, nothing is deleted before its retention time. When it is
+full, a client address that holds more than half gives up its own oldest uploads
+and results first (its newest one stays), then the oldest of anybody go once they
+are 15 minutes old (before that uploads get 507). The age of a result counts from
+the end of its build, not from the last use; running builds are never deleted.
+Behind a container network all users may share one address and therefore one
+half: set `RELIEF_TRUSTED_PROXIES` to tell them apart. Who owns what is kept in
+memory only, so after a restart only the 15-minute rule applies to older data.
 
 Compose only: `RELIEF_PUBLISH_PORT` (`8000`), `RELIEF_MEMORY_LIMIT` (`4g`; with
 photo AI `12g`, room for the model, one build and the previews at once),

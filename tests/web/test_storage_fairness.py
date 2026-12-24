@@ -104,8 +104,46 @@ def test_a_single_owner_is_never_stopped_by_his_share(tmp_path):
         flags = kept(data, ids)
         # The oldest went, without a gap, and the newest are all there.
         assert flags == sorted(flags) and not flags[0] and flags[-1]
-        # Never more than the share and the upload that was just stored.
-        assert bytes_of(data, ids) <= SHARE + bytes_of(data, ids[-1:])
+        # Never more than the whole folder and the upload that was just stored.
+        assert bytes_of(data, ids) <= QUOTA_MB * MEGABYTE + bytes_of(data, ids[-1:])
+
+
+def test_the_share_counts_only_when_space_is_needed(tmp_path):
+    """N3: free space is used, and a full folder gives up no more than needed."""
+    data = tmp_path / "data"
+    with running_app(data, data_max_mb=QUOTA_MB) as client:
+        # Far above half of the folder, yet there is room for all of them.
+        ids = post(client, 9)
+        assert all(kept(data, ids))
+        # Now the folder is over its limit: one old upload is enough.
+        ids += post(client, 1)
+        assert kept(data, ids) == [False] + [True] * 9
+
+
+def test_the_age_of_a_job_counts_from_its_end(tmp_path):
+    """N3: a build that ran long is not old when its result appears."""
+    data = tmp_path / "data"
+    with running_app(data) as client:
+        # A real job, so that its files are the ones the server writes.
+        uploaded = upload(client, noise()).json()
+        body = {"upload_id": uploaded["id"], "request": relief_request(uploaded)}
+        job_id = client.post("/api/jobs", json=body).json()["job_id"]
+        assert finished(client, job_id)["state"] == "done"
+        # Its folder holds the copy of the input, the outputs and the record.
+        job = data / "jobs" / job_id
+        # As if the job had been queued half an hour ago and had only now ended.
+        record_times = (job / "job.json").stat()
+        age(job, 30)
+        os.utime(job / "job.json", (record_times.st_atime, record_times.st_mtime))
+        storage = client.app.state.services.storage
+        # No share applies to folders without an owner, only the age.
+        storage.owners.clear()
+        storage.cleanup(10**6, 1, set(), min_age_s=15 * MINUTE)
+        assert job.is_dir()
+        # A quarter of an hour after its end it may go.
+        later = time.time() + 16 * MINUTE
+        storage.cleanup(10**6, 1, set(), now=later, min_age_s=15 * MINUTE)
+        assert not job.exists()
 
 
 def test_one_client_cannot_lock_out_another(tmp_path):
@@ -145,12 +183,12 @@ def test_running_jobs_stay_above_the_share(tmp_path, monkeypatch):
 
 
 def test_the_upload_of_a_job_is_not_removed_to_make_room_for_it(tmp_path):
-    """The oldest upload above the share still gives its job."""
+    """The oldest upload of a full folder still gives its job."""
     data = tmp_path / "data"
     with running_app(data, data_max_mb=QUOTA_MB) as client:
         first = upload(client, noise()).json()
-        # Five uploads put the client above its share; nothing is removed yet.
-        post(client, 4)
+        # Nine uploads fill the folder; nothing is removed yet.
+        post(client, 8)
         assert kept(data, [first["id"]]) == [True]
         # Asking for the job makes room, and the source is the oldest folder.
         body = {"upload_id": first["id"], "request": relief_request(first)}

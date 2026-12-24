@@ -17,7 +17,7 @@ from relief_anything.web.errors import ApiError
 from relief_anything.web.jobs import JobManager
 
 # Data folder, cut-outs and preview workers.
-from relief_anything.web.storage import CLIENT_SHARE, Storage
+from relief_anything.web.storage import Storage
 from relief_anything.web.subjects import SubjectManager
 from relief_anything.web.warm import PreviewPool
 
@@ -52,11 +52,8 @@ class Services:
         )
         self.jobs.forget_removed()
 
-    def ensure_space(self, client: str = "") -> None:
+    def ensure_space(self) -> None:
         """Make room before new data arrives.
-
-        Args:
-            client: Budget key of the caller, who may have to give up old data.
 
         Returns:
             Nothing.
@@ -66,10 +63,8 @@ class Services:
                 all the space.
         """
         limit = self.settings.data_max_mb * MEGABYTE
-        share = limit // CLIENT_SHARE
-        full = self.storage.total_bytes() >= limit
-        # Nothing to do while there is room and the caller keeps to its share.
-        if not full and self.storage.owned_bytes(client) <= share:
+        # Nothing is deleted while there is room, whoever holds how much.
+        if self.storage.total_bytes() < limit:
             return
         # Expired entries, large shares and then the oldest go first.
         self.cleanup()

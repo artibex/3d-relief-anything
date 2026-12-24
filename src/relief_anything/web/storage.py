@@ -25,6 +25,7 @@ AREAS = ("uploads", "jobs")  # sub folders of the data folder
 CLIENT_SHARE = 2  # one client may keep this part of the size limit: one half
 FOLDER_MODE = 0o700  # only the account of the server gets in
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{22}")  # token_urlsafe(16)
+STATE_FILE = "job.json"  # record of a job, written for the last time when it ends
 
 
 def write_json(path: Path, content: dict) -> None:
@@ -118,7 +119,7 @@ class Stored:
 
     folder: Path
     used: float  # last time somebody worked with it
-    created: float  # oldest time stamp inside, which use does not renew
+    created: float  # when it was made; for a job when it ended; use keeps it
     size: int
 
 
@@ -139,22 +140,31 @@ def measure(folder: Path) -> Stored | None:
     states = list(file_states(folder))
     # The image is written once, so it keeps the time the folder was made.
     created = min([used, *(state.st_mtime for state in states)])
+    # The record of a job is written last when the job ends; its result is as
+    # young as that, however long the job waited and ran.
+    with suppress(OSError):
+        created = (folder / STATE_FILE).stat().st_mtime
     return Stored(folder, used, created, sum(state.st_size for state in states))
 
 
 def beyond_share(
-    stored: list[Stored], owners: dict[Path, str], share: int, busy: set[Path]
+    stored: list[Stored],
+    owners: dict[Path, str],
+    share: int,
+    busy: set[Path],
+    excess: int,
 ) -> list[Stored]:
-    """Choose what clients hold beyond their part of the data folder.
+    """Choose what clients above their part of the data folder have to give up.
 
     Args:
         stored: Folders, oldest first.
         owners: Client that made a folder; folders without one are skipped.
-        share: Bytes one client may keep.
+        share: Bytes one client may keep while space is needed.
         busy: Folders in use.
+        excess: Bytes above the size limit; nothing is chosen beyond them.
 
     Returns:
-        Oldest folders of every client above the share; the newest one stays.
+        Oldest folders of the clients above the share; the newest one stays.
     """
     held: defaultdict[str, list[Stored]] = defaultdict(list)
     for item in stored:
@@ -164,15 +174,19 @@ def beyond_share(
     chosen = []
     # Each client is judged on its own folders only.
     for items in held.values():
-        excess = sum(item.size for item in items) - share
+        above = sum(item.size for item in items) - share
+        # Down to the share at most, and no further than space is needed.
+        wanted = min(above, excess)
         # The newest folder is what the client has just made and wants to fetch.
         for item in items[:-1]:
-            if excess <= 0:
+            if wanted <= 0:
                 break
             # A running job or a request in progress keeps its folder.
             if item.folder not in busy:
                 chosen.append(item)
+                wanted -= item.size
                 excess -= item.size
+    # Nothing is chosen while nobody is above the share.
     return chosen
 
 
@@ -329,19 +343,6 @@ class Storage:
         """
         return folder_size(self.root)
 
-    def owned_bytes(self, owner: str) -> int:
-        """Measure what one client has stored since the start of the server.
-
-        Args:
-            owner: Budget key of the client.
-
-        Returns:
-            Bytes.
-        """
-        # A copy, because other threads add and remove folders.
-        owned = [folder for folder, name in list(self.owners.items()) if name == owner]
-        return sum(folder_size(folder) for folder in owned)
-
     def stored_folders(self) -> list[Stored]:
         """Measure every upload and job.
 
@@ -365,14 +366,14 @@ class Storage:
         now: float | None = None,
         min_age_s: float = 0,
     ) -> int:
-        """Delete expired folders, large shares, then the oldest while too full.
+        """Delete expired folders, then large shares and the oldest while too full.
 
         Args:
             max_age_s: Folders unused for longer are removed.
             max_bytes: Size limit of the data folder.
             protected: Folders of queued or running jobs.
             now: Current time, default the clock.
-            min_age_s: Younger folders are not removed for the size limit alone.
+            min_age_s: Younger folders are not removed by the age rule.
 
         Returns:
             Number of removed folders.
@@ -390,13 +391,15 @@ class Storage:
             if now - item.used > max_age_s and item.folder not in busy
         ]
         stored = [item for item in stored if item not in gone]
-        # No client keeps more than its share, however young the folders are.
-        share = max_bytes // CLIENT_SHARE
-        gone += beyond_share(stored, self.owners, share, busy)
-        stored = [item for item in stored if item not in gone]
+        # Only while space is needed: first large shares, however young they are.
         excess = total - sum(item.size for item in gone) - max_bytes
-        # What is still too much goes oldest first, counted from creation.
-        gone += beyond_limit(stored, excess, busy, now - min_age_s)
+        share = max_bytes // CLIENT_SHARE
+        over = beyond_share(stored, self.owners, share, busy, excess)
+        # What they give up counts for the rest.
+        stored = [item for item in stored if item not in over]
+        excess -= sum(item.size for item in over)
+        # What is still too much goes oldest first, if it is old enough.
+        gone += over + beyond_limit(stored, excess, busy, now - min_age_s)
         for item in gone:
             self.remove(item.folder)
         return len(gone)

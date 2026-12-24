@@ -122,14 +122,16 @@ instead, with the same status.
 
 ## Storage
 
-Uploads and jobs share `RELIEF_DATA_MAX_MB`. One client (IPv4 address or IPv6
-/64) may keep half of it: beyond that its own oldest folders are removed, however
-young; its newest folder stays. When the whole folder is full, the oldest folders
-of anybody go once they are 15 minutes old, else the answer is 507
-`storage_full`. Age counts from creation; `RELIEF_RETENTION_HOURS` still counts
-from the last use. Queued and running jobs are never removed. A removed upload or
-job answers 404. Owners are not written to disk, so folders from before a restart
-have none.
+Uploads and jobs share `RELIEF_DATA_MAX_MB`. While there is free space nothing is
+removed before its retention ends. Once the folder is full, one client (IPv4
+address or IPv6 /64) that holds more than half of it gives up its own oldest
+folders first, however young, down to half and no further than space is needed;
+its newest folder stays. Then the oldest folders of anybody go once they are 15
+minutes old, else the answer is 507 `storage_full`. The age of an upload counts
+from its creation, that of a job from its end; `RELIEF_RETENTION_HOURS` still
+counts from the last use. Queued and running jobs are never removed. A removed
+upload or job answers 404. Owners are not written to disk, so folders from before
+a restart have none.
 
 ## Request bodies
 

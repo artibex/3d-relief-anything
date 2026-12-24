@@ -68,7 +68,7 @@ def create_job(request: Request, body: JobIn) -> dict:
     client = client_of(request)
     # Making room must not remove the upload that is about to be copied.
     with services.storage.held(image.parent):
-        services.ensure_space(client)
+        services.ensure_space()
         job = services.jobs.submit(image, name, relief, warnings, client)
     return services.jobs.describe(job)
 
