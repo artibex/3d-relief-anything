@@ -6,12 +6,19 @@ surface lies at ``first_layer + n * layer``.
 """
 import math  # whole layers
 from dataclasses import dataclass  # plan containers
+from typing import get_args  # values of a Literal
 
 import numpy as np  # lookup tables
 
 from relief_anything.contracts import (
+    LIMITS,
+    MAX_COLOURS,
+    MAX_SIZES,
+    MIN_COLOURS,
+    VARIANTS,
     ColourChange,
     Filament,
+    OutlineShape,
     PaletteColour,
     ReliefError,
     ReliefRequest,
@@ -20,6 +27,10 @@ from relief_anything.engine import settings  # thicknesses
 from relief_anything.engine.colour import format_hex, lightness_of, parse_hex
 
 LAYER_EPSILON = 1e-6  # float slack when counting layers
+# Settings of a request that are one number each.
+NUMBER_SETTINGS = (
+    "margin_mm", "frame_mm", "base_mm", "min_feature_mm", "texture_mm",
+    "relief_scale", "first_layer_mm", "layer_mm", "parts_layer_mm")
 
 
 @dataclass(frozen=True, eq=False)
@@ -204,7 +215,7 @@ def check_palette(palette: tuple) -> None:
     Returns:
         None; raises ReliefError.
     """
-    if not 2 <= len(palette) <= 8:  # two to two four-slot units
+    if not MIN_COLOURS <= len(palette) <= MAX_COLOURS:  # printable filament count
         raise ReliefError("invalid_request", "palette needs 2 to 8 colours")
     for colour in palette:  # every entry must be a colour
         if not isinstance(colour, PaletteColour):
@@ -226,27 +237,16 @@ def check_request(request: ReliefRequest, variant: str) -> None:
         None; raises ReliefError.
     """
     check_palette(request.palette)  # colours first
-    limits = (  # value, lowest, highest, name
-        (request.margin_mm, 0.0, 60.0, "margin_mm"),
-        (request.frame_mm, 0.0, 30.0, "frame_mm"),
-        (request.base_mm, settings.MIN_BASE_MM, settings.MAX_BASE_MM,
-         "base_mm"),
-        (request.min_feature_mm, 0.1, 5.0, "min_feature_mm"),
-        (request.first_layer_mm, 0.05, 0.6, "first_layer_mm"),
-        (request.layer_mm, 0.04, 0.6, "layer_mm"),
-        (request.parts_layer_mm, 0.04, 0.6, "parts_layer_mm"),
-        (request.relief_scale, settings.MIN_RELIEF_SCALE,
-         settings.MAX_RELIEF_SCALE, "relief_scale"),
-        (request.texture_mm, 0.0, settings.MAX_TEXTURE_MM, "texture_mm"),
-        *((side, settings.MIN_LONG_SIDE_MM, settings.MAX_LONG_SIDE_MM,
-           "long_sides_mm") for side in request.long_sides_mm))
-    for value, low, high, name in limits:  # NaN fails as well
-        if not low <= value <= high:
+    numbers = [(name, getattr(request, name)) for name in NUMBER_SETTINGS]
+    numbers += [("long_sides_mm", side) for side in request.long_sides_mm]
+    for name, value in numbers:  # NaN fails as well
+        lowest, highest = LIMITS[name]
+        if not lowest <= value <= highest:
             raise ReliefError("invalid_request", f"{name} out of range")
-    if variant not in ("two", "swap", "parts"):  # closed set
+    if variant not in VARIANTS:  # closed set
         raise ReliefError("invalid_request", "unknown variant")
-    if not request.long_sides_mm or len(request.long_sides_mm) > 6:
+    if not request.long_sides_mm or len(request.long_sides_mm) > MAX_SIZES:
         raise ReliefError("invalid_request", "one to six sizes")
-    if request.outline not in ("motif", "rectangle", "rounded", "circle"):
+    if request.outline not in get_args(OutlineShape):
         # the web form offers exactly these shapes
         raise ReliefError("invalid_request", "unknown outline")

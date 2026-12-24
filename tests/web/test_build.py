@@ -46,7 +46,7 @@ def test_build_writes_every_variant_in_request_order(logo_path, tmp_path):
     assert [f.variant for f in result.files] == ["parts", "parts", "two", "two"]
     assert all(f.path.stat().st_size > 0 for f in result.files)
     # Repeated notes of the variants appear once.
-    assert result.warnings == ["thin_lines_widened"]
+    assert result.warnings == ["parts_bridged"]
     fractions = [fraction for fraction, _ in seen]
     assert fractions == sorted(fractions) and fractions[-1] == 1.0
 
@@ -80,7 +80,7 @@ def test_result_is_identical_for_every_number_of_workers(
 
 def test_too_large_plate_is_reported(logo_path, tmp_path):
     """A variant that does not fit is left out, the others stay."""
-    options = {"printer_id": "bambu_a1_mini", "long_sides_mm": (200.0,)}
+    options = {"printer_id": "bambu_a1mini", "long_sides_mm": (200.0,)}
     result, _ = run(logo_path, tmp_path / "out", 1, **options)
     assert "too_large_for_printer" in result.warnings
     # The parts version did not fit and says so.

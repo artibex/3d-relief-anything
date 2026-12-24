@@ -29,13 +29,18 @@ def _sizes(text: str) -> list[float]:
     Raises:
         argparse.ArgumentTypeError: Not a number in the printable range.
     """
+    from relief_anything.contracts import LIMITS  # one source for every bound
+
+    lowest, highest = LIMITS["long_sides_mm"]
+    # Anything that is no list of numbers counts as out of range.
     try:
         sizes = [float(part) for part in text.split(",") if part.strip()]
     except ValueError:
         sizes = []
-    # The bounds are those of the web API.
-    if not sizes or not all(20 <= size <= 1000 for size in sizes):
-        raise argparse.ArgumentTypeError("sizes are 20 to 1000 (mm)")
+    # An empty list is as useless as a size outside the range.
+    if not sizes or not all(lowest <= size <= highest for size in sizes):
+        message = f"sizes are {lowest:g} to {highest:g} (mm)"
+        raise argparse.ArgumentTypeError(message)
     return sizes
 
 
@@ -103,6 +108,8 @@ def _add_build_options(parser: argparse.ArgumentParser) -> None:
     Returns:
         Nothing.
     """
+    from relief_anything.contracts import LIMITS  # shared with page and server
+
     parser.add_argument("image", type=Path, help="PNG, JPG, WebP or SVG file")
     parser.add_argument("--out", type=Path, required=True, help="output folder")
     parser.add_argument("--printer", default="bambu_p2s", help="see 'printers'")
@@ -141,13 +148,13 @@ def _add_build_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--frame", type=float, default=0.0, help="raised rim in mm")
     parser.add_argument(
         "--texture",
-        type=_bounded(0.0, 1.5),
+        type=_bounded(*LIMITS["texture_mm"]),
         default=0.6,
         help="surface structure in mm, 0 to 1.5 (0 = flat)",
     )
     parser.add_argument(
         "--relief",
-        type=_bounded(1.0, 3.0),
+        type=_bounded(*LIMITS["relief_scale"]),
         default=1.0,
         help="relief height factor, 1 to 3",
     )

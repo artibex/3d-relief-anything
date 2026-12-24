@@ -1,9 +1,6 @@
 // Everything the user chose, the request built from it, and the undo history.
 
 export const VARIANTS = ["two", "swap", "parts"];
-// The same bounds as the server (web/schemas.py).
-export const MIN_COLOURS = 2;
-export const MAX_COLOURS = 8;
 const PRINTER_KEY = "relief-printer"; // only the printer id is stored
 const HISTORY_LIMIT = 50; // undo steps that are kept
 
@@ -48,6 +45,7 @@ function storedPrinter() {
 export const model = {
   upload: null, // {id, name, analysis}
   view: "swap", // variant on screen
+  limits: {}, // setting -> [lowest, highest], sent by the server
   printers: [],
   values: { ...DEFAULTS, printer_id: storedPrinter() || "bambu_p2s" },
   palette: [], // bottom (base) to top; "key" is a local id

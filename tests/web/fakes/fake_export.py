@@ -4,15 +4,19 @@ Usage: pass ``Backends(engine="fake_engine", export="fake_export")``.
 """
 from __future__ import annotations
 
+from dataclasses import replace  # the entered bed
 from pathlib import Path  # output folder
 
-from relief_anything.contracts import OutputFile, PrinterInfo, ReliefError
+from relief_anything.contracts import LIMITS, OutputFile, PrinterInfo, ReliefError
 
+# Entries of the real catalogue; a contract test compares them.
 PRINTERS = (
     PrinterInfo("bambu_p2s", "Bambu Lab", "P2S", (256.0, 256.0), 256.0, True),
-    PrinterInfo("bambu_a1_mini", "Bambu Lab", "A1 mini", (180.0, 180.0), 180.0, True),
+    PrinterInfo("bambu_a1mini", "Bambu Lab", "A1 mini", (180.0, 180.0), 180.0, True),
     PrinterInfo("prusa_mk4s", "Prusa", "MK4S", (250.0, 210.0), 220.0, False),
-    PrinterInfo("custom", "", "Custom", (220.0, 220.0), 250.0, False),
+    PrinterInfo(
+        "custom", "Custom", "Custom bed size", (220.0, 220.0), 250.0, False
+    ),
 )
 
 
@@ -30,24 +34,26 @@ def get_printer(printer_id: str, bed_mm=None) -> PrinterInfo:
 
     Args:
         printer_id: Id of the list.
-        bed_mm: Bed of the custom printer.
+        bed_mm: Bed of the custom printer, without it the default applies.
 
     Returns:
         The printer, with the given bed for "custom".
 
     Raises:
-        ReliefError: Unknown id or missing bed size.
+        ReliefError: Unknown id or a bed outside the limits.
     """
     for printer in PRINTERS:
         if printer.printer_id != printer_id:
             continue
         # Catalogue printers have a fixed bed.
-        if printer_id != "custom":
+        if printer_id != "custom" or bed_mm is None:
             return printer
-        if bed_mm is None:
-            raise ReliefError("bed_required")
-        # The entered bed replaces the placeholder.
-        return PrinterInfo("custom", "", "Custom", tuple(bed_mm), 250.0, False)
+        # The same range as the real export.
+        lowest, highest = LIMITS["bed_mm"]
+        if not all(lowest <= side <= highest for side in bed_mm):
+            raise ReliefError("invalid_bed_size")
+        # The entered bed replaces the default.
+        return replace(printer, bed_mm=(float(bed_mm[0]), float(bed_mm[1])))
     raise ReliefError("unknown_printer")
 
 

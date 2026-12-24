@@ -227,7 +227,7 @@ def preview_surface(path: Path, request, variant: str, max_px: int = 500):
         tuple(range(len(palette))),
         tuple(colour.filament_hex for colour in palette),
         (width * scale, height * scale),
-        ("thin_lines_widened",) if request.frame_mm else (),
+        notes=("parts_bridged",) if request.frame_mm else (),
     )
 
 
@@ -324,5 +324,5 @@ def build_variant(path: Path, request, variant: str, progress, workers: int = 1)
         request.first_layer_mm,
         request.layer_mm,
         tuple(changes),
-        ("thin_lines_widened",),
+        notes=("parts_bridged",),
     )

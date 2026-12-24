@@ -45,7 +45,8 @@ function signButton(id, sign, label) {
 /**
  * Build one slider.
  * spec: {id, label, unit, spokenUnit, min, max, step, fallback, get(), set(value, done),
- *        shown(value) -> number, fromShown(number) -> value, digits}
+ *        shown(value) -> number, fromShown(number) -> value, digits,
+ *        aside: element that takes the place of the reset button}
  * The range works on the stored value; "shown" turns it into what people read.
  */
 export function createSlider(spec) {

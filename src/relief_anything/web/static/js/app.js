@@ -25,7 +25,7 @@ const ANALYSIS_FIELDS = new Set(["colours", "mode", "background"]);
 // These only matter when the files are built.
 const BUILD_FIELDS = new Set(["extra_sizes", "variants"]);
 
-let config = null;
+let config = null; // null until the server has told its limits
 let analysisTimer = 0;
 // Aborted when a newer colour count is chosen.
 let analysisController = null;
@@ -210,6 +210,8 @@ async function takeFile(file) {
   // A new image starts with the automatic colour count and its own reading.
   Object.assign(model.values, { colours: 0, mode: "auto", background: "auto" });
   try {
+    // A failed start is made up for: the controls need the limits.
+    if (!config) await loadServerData();
     await openWorkspace(await api.uploadImage(file, { max_colours: 0 }), file);
   // The start screen stays with the reason.
   } catch (error) {
@@ -368,6 +370,20 @@ function connectModules() {
   byId("reset-all").addEventListener("click", resetAll);
 }
 
+// Limits, storage time and printers, without which no control can be built.
+async function loadServerData() {
+  const answer = await api.getConfig();
+  model.limits = answer.limits;
+  // Without the model the page shows nothing about it.
+  setSubjectAvailable(answer.photo_ai);
+  model.printers = (await api.getPrinters()).printers;
+  // A remembered printer may be gone after an update.
+  if (!currentPrinter()) model.values.printer_id = DEFAULTS_PRINTER;
+  config = answer;
+  // The upload limit is shown before anything is chosen.
+  writeLimits();
+}
+
 // Order matters: texts, wiring, then server data.
 async function start() {
   // Static texts first, so nothing flashes in German.
@@ -380,18 +396,11 @@ async function start() {
   // Screen readers pick the voice by this.
   document.documentElement.lang = currentLanguage();
   connectModules();
+  // Without the server's limits no control can be built.
   try {
-    // Upload limit and storage time.
-    config = await api.getConfig();
-    // Without the model the page shows nothing about it.
-    setSubjectAvailable(config.photo_ai);
-    // The upload limit is shown before anything is chosen.
-    writeLimits();
-    model.printers = (await api.getPrinters()).printers;
-    // A remembered printer may be gone after an update.
-    if (!currentPrinter()) model.values.printer_id = DEFAULTS_PRINTER;
+    await loadServerData();
   } catch (error) {
-    // The page stays usable for a retry after reload.
+    // Choosing an image asks again.
     showError(error);
   }
   document.body.dataset.ready = "true";

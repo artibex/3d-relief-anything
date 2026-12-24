@@ -12,8 +12,12 @@ from relief_anything.web.app import STATIC_DIR
 from relief_anything.web.errors import STATUS_BY_CODE
 from relief_anything.web.settings import Settings
 
+# The codes are read from the Python sources.
+from .source_codes import PACKAGE, error_codes, python_files, warning_codes
+
 KEY = re.compile(r"^  (\w+):", re.M)  # entries of a language file
 HTML = (STATIC_DIR / "index.html").read_text()
+NEVER_SHOWN = {"cancelled"}  # a state of a job, never sent as its error
 
 
 def keys(language: str) -> list[str]:
@@ -26,6 +30,24 @@ def test_both_languages_have_the_same_keys():
     german, english = keys("de"), keys("en")
     assert sorted(german) == sorted(english)
     assert len(german) == len(set(german)) > 100
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_every_code_of_the_packages_has_a_text(language):
+    """No user ever reads a bare code of engine, export, photo AI or server."""
+    sources = python_files(PACKAGE)
+    errors = error_codes(sources) - NEVER_SHOWN
+    warnings = warning_codes(sources)
+    # The reader of the sources must not silently find nothing.
+    assert {"empty_motif", "invalid_bed_size", "server_restarted"} <= errors
+    assert {"parts_bridged", "plate_too_small_two", "no_subject_found"} <= warnings
+    # A missing text leaves its key in the difference.
+    known = set(keys(language))
+    assert {f"error_{code}" for code in errors} - known == set()
+    assert {f"warning_{code}" for code in warnings} - known == set()
+    # A warning text without a code is dead.
+    texts = {key for key in known if key.startswith("warning_")}
+    assert texts - {f"warning_{code}" for code in warnings} == {"warning_unknown"}
 
 
 @pytest.mark.parametrize("language", ["de", "en"])

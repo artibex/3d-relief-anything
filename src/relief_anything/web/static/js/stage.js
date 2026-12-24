@@ -1,6 +1,8 @@
 // The model side of the workspace: view switch, live model, view buttons.
 import * as api from "./api.js";
 import { byId, choice, element, showError } from "./dom.js";
+// What the engine changed, shown over the model.
+import { setPreviewHints } from "./hints.js";
 import { t } from "./i18n.js";
 // Binary form and live height estimate.
 import { liveTops, parseSurface } from "./mesh.js";
@@ -134,6 +136,8 @@ async function load() {
     // Heights and colours go to the new mesh.
     refreshLook();
     listener(surface);
+    // What the engine had to change for these settings.
+    setPreviewHints(surface.notes);
     // Counts answers, so tests can wait for the next one.
     byId("canvas-box").dataset.surfaces = String(Number(byId("canvas-box").dataset.surfaces) + 1);
     setBusy(false);
@@ -158,10 +162,9 @@ export function requestSurface(delay) {
   // The old model stays visible while waiting.
   setBusy(true);
   timer = setTimeout(() => {
+    // The timer has fired: nothing is left to flush.
     timer = 0;
-    // The timer has fired and may be set again.
     load();
-  // No timer is left to flush.
   }, delay);
 }
 
@@ -245,4 +248,5 @@ export function clearStage() {
   // The model of the previous image must not show up again.
   viewer?.clear();
   byId("size-info").textContent = "";
+  setPreviewHints([]);
 }

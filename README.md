@@ -1,3 +1,5 @@
+> 📘 **Technical documentation (GitHub Pages):** [artibex.github.io/3d-relief-anything](https://artibex.github.io/3d-relief-anything/)
+
 # 3d-relief-anything
 
 Turn logos, coats of arms, signs, icons and photos into multi-colour 3D print
@@ -185,7 +187,11 @@ time. The result is the same for every number of cores.
 
 The app has no login. See [docs/reverse-proxy.md](docs/reverse-proxy.md); ready
 files for Caddy with Authelia are in
-[docs/examples/authelia/](docs/examples/authelia/).
+[docs/examples/authelia/](docs/examples/authelia/). If people reach the app under
+a name such as `relief.example.org`, you may have to add that name to
+`RELIEF_ALLOWED_HOSTS`, see `unknown_host` under
+[Troubleshooting](#troubleshooting). To report a security problem, read
+[SECURITY.md](SECURITY.md).
 
 ## How it works without AI
 
@@ -199,6 +205,7 @@ marks the subject of a photo.
 ## Limits
 
 * 2 to 8 colours, one image per job.
+* Long side of a print 20 to 600 mm; your own print bed 50 to 1000 mm per side.
 * No login, no user accounts: whoever knows the random id of a job can fetch it
   until it is deleted.
 * SVG files that reference other files (`href`, `url()`, entities) are refused;
@@ -222,6 +229,19 @@ marks the subject of a photo.
 | `ai_unavailable`, or no option to cut out the subject | The running image has no photo AI: `make up PHOTO_AI=1`. A `RELIEF_IMAGE` in `.env` must end in `-photo-ai`. |
 | Colours change at the wrong height (not Bambu Lab) | Your printer profile replaced the layer height, see *Printers and files*. |
 | `make up` cannot reach docker | Your user may not use docker: `make up ENGINE="sudo docker"`. |
+
+Messages of the server. The page shows them as a sentence, the log and the API
+use the code:
+
+| Code | Cause | What to do |
+|---|---|---|
+| `worker_crashed` | The program that computes ended unexpectedly, mostly for lack of memory. In the first published version detailed photos often aborted like this although memory was free; that is fixed. | `make update`. If it stays: choose a smaller size or fewer colours, set `RELIEF_WORKERS=1`, look at `make logs` and report the image as an issue. |
+| `busy` | More previews were asked for at once than the server computes. | Wait a few seconds; the page often asks again by itself. On a strong machine raise `RELIEF_PARALLEL_PREVIEWS` or `RELIEF_PREVIEW_QUEUE`. |
+| `queue_full` | Too many builds (or subject cut-outs) are waiting already. | Try again in a few minutes, or raise `RELIEF_QUEUE_LENGTH` for builds. |
+| `storage_full` | The data folder has reached `RELIEF_DATA_MAX_MB` and nothing in it may be deleted yet. | Wait for running builds, or raise `RELIEF_DATA_MAX_MB`. |
+| `server_restarted` | The server was restarted while your job ran: an update, a reboot, or the machine stopped the container. | Start the job again. If it happens often, look at `make logs` and give the container more memory (`RELIEF_MEMORY_LIMIT`). |
+| `rate_limited` | One client sent too many requests in a minute. Behind a proxy all users may count as one. | Wait a minute. Behind a proxy set `RELIEF_TRUSTED_PROXIES`, or raise `RELIEF_RATE_PER_MINUTE`. |
+| `unknown_host` | You opened the app under a name it does not allow yet. This protects it from foreign web pages. | Put the name into `.env`, for example `RELIEF_ALLOWED_HOSTS=relief.example.org`, then `make up`. IP addresses, `localhost`, names without a dot and `*.local` work without it. |
 
 ## Development
 

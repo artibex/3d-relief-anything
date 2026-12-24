@@ -9,7 +9,8 @@ from __future__ import annotations
 from collections.abc import Callable  # type of the progress callback
 from dataclasses import dataclass, field  # plain data containers
 from pathlib import Path  # output file locations
-from typing import Literal  # closed sets of option values
+from types import MappingProxyType  # read-only table
+from typing import Literal, NamedTuple  # closed sets of values, pairs with names
 
 import numpy as np  # mesh arrays
 
@@ -32,6 +33,31 @@ TwoColourGroup = Literal["base", "relief"]
 
 MIN_COLOURS = 2  # a relief needs a base and one more colour
 MAX_COLOURS = 8  # two four-slot filament units
+MAX_SIZES = 6  # plates of one build
+
+
+class Range(NamedTuple):
+    """Smallest and largest accepted value of one setting, both included."""
+
+    lowest: float
+    highest: float
+
+
+# The only place for bounds: engine, export, API, CLI and page (/api/config) read it.
+LIMITS = MappingProxyType({
+    "colours": Range(MIN_COLOURS, MAX_COLOURS),
+    "long_sides_mm": Range(20.0, 600.0),  # smaller cannot show colours
+    "bed_mm": Range(50.0, 1000.0),  # each side of the own printer bed
+    "margin_mm": Range(0.0, 60.0),
+    "frame_mm": Range(0.0, 30.0),
+    "base_mm": Range(0.6, 10.0),  # a thinner plate breaks
+    "min_feature_mm": Range(0.2, 3.0),
+    "texture_mm": Range(0.0, 1.5),  # higher shading relief breaks off
+    "relief_scale": Range(1.0, 3.0),  # thinner bands let the colour below shine
+    "first_layer_mm": Range(0.08, 0.6),
+    "layer_mm": Range(0.04, 0.4),
+    "parts_layer_mm": Range(0.04, 0.4),
+})
 
 # Receives a fraction from 0 to 1 and a stable step key for the UI.
 ProgressCallback = Callable[[float, str], None]
