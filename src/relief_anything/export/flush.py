@@ -141,6 +141,23 @@ def nozzle_minimum(settings: dict) -> int:
     return int(volume)
 
 
+def _pair_volume(
+    source: str, target: str, measured: int | None, minimum: int, included: bool
+) -> int:
+    """Purge volume of one change between two different filaments.
+
+    Args: source and target hex; measured table value or None; minimum left in
+    the nozzle; included True when the table holds it. Returns: mm3, uncapped.
+    """
+    if measured is not None:  # dual nozzle tables contain the nozzle volume
+        return measured + (0 if included else minimum)
+    volume = formula_volume(source, target)
+    if included and target.upper() == "#000000":
+        # Observed in the CLI export of the H2D.
+        volume = int(volume * DUAL_BLACK_FACTOR)
+    return volume + minimum
+
+
 def flush_matrix(colours: list[str], settings: dict) -> list[str]:
     """Flush volumes for every filament pair and nozzle.
 
@@ -156,16 +173,9 @@ def flush_matrix(colours: list[str], settings: dict) -> list[str]:
     for row, source in enumerate(colours):
         for column, target in enumerate(colours):
             measured = pairs.get((matches[row], matches[column]))
-            if row == column:
-                volume = 0
-            elif measured is None:
-                volume = formula_volume(source, target)
-                if included and target.upper() == "#000000":
-                    # Observed in the CLI export of the H2D.
-                    volume = int(volume * DUAL_BLACK_FACTOR)
-                volume += minimum
-            else:  # the dual nozzle tables already contain the nozzle volume
-                volume = measured + (0 if included else minimum)
+            # A filament needs no purge after itself.
+            volume = 0 if row == column else _pair_volume(
+                source, target, measured, minimum, included)
             block.append(str(min(volume, MAX_FLUSH_MM3)))
     # Both nozzles of a dual nozzle printer get the same block.
     return block * len(settings["nozzle_diameter"])
