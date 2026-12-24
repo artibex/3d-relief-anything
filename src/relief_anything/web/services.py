@@ -35,7 +35,7 @@ class Services:
     storage: Storage
     # Build queue and warm preview workers.
     jobs: JobManager
-    quick: PreviewPool
+    previews: PreviewPool
     subjects: SubjectManager  # optional model runs, one at a time
 
     def cleanup(self) -> None:

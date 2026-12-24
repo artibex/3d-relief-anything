@@ -51,7 +51,7 @@ def test_one_client_leaves_a_worker_and_places_for_others(
             record.unlink()
         fault_file.write_text("hang")
         with ThreadPoolExecutor(2) as pool:
-            tickets = app.state.services.quick.tickets
+            tickets = app.state.services.previews.tickets
             # Two hanging calls: with no limit they would hold both workers.
             slow = [
                 pool.submit(draw, hog, mine, route)

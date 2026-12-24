@@ -164,7 +164,7 @@ def test_waiting_request_is_superseded(tmp_path, fault_file, pid_dir):
     limits = {"preview_timeout_s": 3, "parallel_previews": 1}
     with running_app(tmp_path / "data", **limits) as client:
         uploaded = upload(client).json()
-        tickets = client.app.state.services.quick.tickets
+        tickets = client.app.state.services.previews.tickets
         # From now on a file in pid_dir means: a worker has read the fault.
         for record in pid_dir.iterdir():
             record.unlink()

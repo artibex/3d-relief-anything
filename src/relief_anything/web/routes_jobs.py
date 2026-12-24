@@ -12,7 +12,7 @@ from relief_anything.web.jobs import Job
 from relief_anything.web.routes_uploads import (
     checked_request,
     engine_input,
-    upload_image,
+    find_upload,
 )
 
 # Validated body of a new job.
@@ -58,7 +58,7 @@ def create_job(request: Request, body: JobIn) -> dict:
         Job status.
     """
     services = services_of(request)
-    image, name = upload_image(services, body.upload_id)
+    image, name = find_upload(services, body.upload_id)
     relief = checked_request(services, body.request)
     # For the subject the job copies and reads the stored cut-out.
     image, relief, warnings = engine_input(services, image, relief)

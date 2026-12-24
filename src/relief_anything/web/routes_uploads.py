@@ -42,7 +42,7 @@ def client_of(request: Request) -> str:
     return request.scope.get(CLIENT_SCOPE_KEY, "")
 
 
-def upload_image(services: Services, upload_id: str) -> tuple[Path, str]:
+def find_upload(services: Services, upload_id: str) -> tuple[Path, str]:
     """Locate a stored upload and mark it as used.
 
     Args:
@@ -127,7 +127,7 @@ async def _analyse(
     image, options, extra = engine_input(services, image, options)
     arguments = (services.backends, image, options)
     # Counts against the caller's share of the preview workers.
-    result = await services.quick.run(analyse_task, arguments, key, client)
+    result = await services.previews.run(analyse_task, arguments, key, client)
     analysis = asdict(result)
     # Says why the original is shown although the subject was asked for.
     analysis["warnings"] = [*analysis["warnings"], *extra]
@@ -188,7 +188,7 @@ async def repeat_analysis(request: Request, upload_id: str, body: AnalysisIn) ->
         {"analysis"}.
     """
     services = services_of(request)
-    image, _ = upload_image(services, upload_id)
+    image, _ = find_upload(services, upload_id)
     key = (upload_id, "analysis")
     # Moving the colour slider replaces the waiting analysis.
     analysis = await _analyse(
@@ -210,7 +210,7 @@ async def _draw(request: Request, upload_id: str, body: PreviewIn, task) -> byte
         The bytes made by the task.
     """
     services = services_of(request)
-    image, _ = upload_image(services, upload_id)
+    image, _ = find_upload(services, upload_id)
     relief = checked_request(services, body.request)
     # For the subject this is the stored cut-out; nothing is computed here.
     image, relief, _warnings = engine_input(services, image, relief)
@@ -218,7 +218,7 @@ async def _draw(request: Request, upload_id: str, body: PreviewIn, task) -> byte
     arguments = (services.backends, image, relief, body.variant)
     # A newer request of the same upload replaces a waiting one.
     key = (upload_id, task.__name__)
-    return await services.quick.run(task, arguments, key, client_of(request))
+    return await services.previews.run(task, arguments, key, client_of(request))
 
 
 @router.post("/{upload_id}/preview")

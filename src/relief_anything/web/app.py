@@ -232,7 +232,7 @@ async def _lifespan(app: FastAPI):
             await cleaner
         await asyncio.to_thread(services.jobs.shutdown)
         await asyncio.to_thread(services.subjects.shutdown)
-        await asyncio.to_thread(services.quick.shutdown)
+        await asyncio.to_thread(services.previews.shutdown)
 
 
 def create_app(
