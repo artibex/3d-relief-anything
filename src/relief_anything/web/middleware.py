@@ -91,15 +91,16 @@ class GuardMiddleware:
                 headers["cache-control"] = "no-store" if is_api else "no-cache"
             await send(message)
 
-        # The host comes first: a foreign name gets no redirect and no page.
-        refusal = (
-            self._unknown_host(scope) or self._route(scope) or self._refusal(scope)
-        )
-        # Redirects and refusals never reach the application.
-        if refusal:
-            await refusal(scope, receive, send_guarded)
-            return
+        # A failing check is answered like a failing route, with all headers.
         try:
+            # The host comes first: a foreign name gets no redirect and no page.
+            refusal = (
+                self._unknown_host(scope) or self._route(scope) or self._refusal(scope)
+            )
+            # Redirects and refusals never reach the application.
+            if refusal:
+                await refusal(scope, receive, send_guarded)
+                return
             await self._serve(scope, receive, send_guarded)
         except Exception:  # no traceback or path may reach the client
             LOG.exception("request failed")

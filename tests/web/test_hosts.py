@@ -6,6 +6,8 @@ from pathlib import Path  # data folder
 import pytest  # parameters
 from fastapi.testclient import TestClient  # in-process HTTP
 
+# The guard and the application that carries it.
+from relief_anything.web import security
 from relief_anything.web.app import create_app
 from relief_anything.web.settings import Settings
 
@@ -152,6 +154,30 @@ def test_untrusted_peers_cannot_forward_a_name(tmp_path):
     client = client_of(tmp_path)
     response = answer(client, "nas", x_forwarded_host="evil.example")
     assert response.status_code == 200
+
+
+def test_an_unparsable_origin_is_foreign(tmp_path):
+    """A broken header is refused like any other, not an internal error."""
+    headers = {"host": "127.0.0.1", "origin": "http://["}
+    response = client_of(tmp_path).post("/api/jobs", json={}, headers=headers)
+    # The parser of the standard library raises for this value.
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "forbidden_origin"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_a_failing_check_still_answers_with_the_headers(tmp_path, monkeypatch):
+    """No error of the guard itself leaves an unprotected answer."""
+
+    def broken(*_args):
+        """Fail like a bug would. Returns: never."""
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(security, "is_cross_site", broken)
+    response = client_of(tmp_path).post("/api/jobs", json={})
+    # Same shape and headers as a failing route.
+    assert response.json() == {"error": {"code": "internal_error"}}
+    assert response.headers["x-frame-options"] == "DENY"
 
 
 def test_a_foreign_name_is_not_redirected(tmp_path):

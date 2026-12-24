@@ -187,7 +187,11 @@ def is_cross_site(
     # Without it (old browser, command line) the origin decides, when present.
     if not origin:
         return False
-    return urlsplit(origin).netloc != host
+    try:
+        return urlsplit(origin).netloc != host
+    except ValueError:
+        # An origin no parser accepts is not this server's.
+        return True
 
 
 class RateLimiter:
