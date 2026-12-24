@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient  # a second client address
 
 from relief_anything.engine.svg import sanitise_svg
 
-from .conftest import wait_until
+from .conftest import release, wait_until
 
 # Helpers of the API tests.
 from .test_api import error_code, relief_request, running_app, upload
@@ -37,8 +37,8 @@ def draw(client, uploaded: dict, route: str):
 def test_one_client_leaves_a_worker_and_places_for_others(
     tmp_path, fault_file, pid_dir
 ):
-    """Hanging drawings of one address delay nobody else."""
-    limits = {"parallel_previews": 2, "preview_queue": 2, "preview_timeout_s": 8}
+    """Held drawings of one address delay nobody else."""
+    limits = {"parallel_previews": 2, "preview_queue": 2}
     with running_app(tmp_path / "data", **limits) as first:
         app = first.app
         hog = TestClient(app, client=(HOG, 50000))
@@ -49,10 +49,10 @@ def test_one_client_leaves_a_worker_and_places_for_others(
         # From now on a file in pid_dir means: a worker has read the fault.
         for record in pid_dir.iterdir():
             record.unlink()
-        fault_file.write_text("hang")
+        fault_file.write_text("wait")
         with ThreadPoolExecutor(2) as pool:
             tickets = app.state.services.previews.tickets
-            # Two hanging calls: with no limit they would hold both workers.
+            # Two held calls: with no limit they would hold both workers.
             slow = [
                 pool.submit(draw, hog, mine, route)
                 for route in ("preview", "surface")
@@ -66,9 +66,10 @@ def test_one_client_leaves_a_worker_and_places_for_others(
             assert not slow[0].done() or not slow[1].done()
             assert answered.status_code == 200, answered.text
             assert (refused.status_code, error_code(refused)) == (503, "busy")
-            # The hanging call ends at its time limit, the waiting one then runs.
-            codes = sorted(call.result().status_code for call in slow)
-        assert codes == [200, 422]
+            # The held call ends when released, the waiting one then runs.
+            release(fault_file)
+            codes = [call.result().status_code for call in slow]
+        assert codes == [200, 200]
 
 
 def sanitised_filter(attributes: str, primitive: str):

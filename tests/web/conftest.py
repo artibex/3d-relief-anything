@@ -120,6 +120,11 @@ def wait_until(condition, timeout: float = 20.0) -> None:
         time.sleep(0.05)
 
 
+def release(fault_file: Path) -> None:
+    """Let calls held by the "wait" fault go on. Args: fault file. Returns: none."""
+    fault_file.with_name(f"{fault_file.name}.release").touch()
+
+
 def recorded_pids(folder: Path, prefix: str) -> list[int]:
     """Read the process ids the fake engine left behind.
 

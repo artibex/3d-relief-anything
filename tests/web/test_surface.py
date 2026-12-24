@@ -11,7 +11,7 @@ import pytest  # parameters
 
 from relief_anything.web import warm
 
-from .conftest import is_alive, recorded_pids, wait_until
+from .conftest import is_alive, recorded_pids, release, wait_until
 from .test_api import error_code, relief_request, running_app, upload
 
 
@@ -161,27 +161,30 @@ def test_failed_worker_is_replaced(tmp_path, pid_dir, fault_file, fault, code):
 
 def test_waiting_request_is_superseded(tmp_path, fault_file, pid_dir):
     """Of two waiting calls of one upload only the newest is computed."""
-    limits = {"preview_timeout_s": 3, "parallel_previews": 1}
-    with running_app(tmp_path / "data", **limits) as client:
+    with running_app(tmp_path / "data", parallel_previews=1) as client:
         uploaded = upload(client).json()
         tickets = client.app.state.services.previews.tickets
         # From now on a file in pid_dir means: a worker has read the fault.
         for record in pid_dir.iterdir():
             record.unlink()
-        fault_file.write_text("hang")
+        fault_file.write_text("wait")
         with ThreadPoolExecutor() as pool:
-            # The first call blocks the only worker until its time limit.
+            # The first call holds the only worker until it is released.
             running = pool.submit(surface, client, uploaded)
             wait_until(lambda: any(pid_dir.iterdir()))
             older = pool.submit(surface, client, uploaded)
             wait_until(lambda: len(tickets) == 2)
-            # Only the newest call must still work.
-            fault_file.write_text("")
-            newest = surface(client, uploaded)
-            assert error_code(running.result()) == "time_limit"
+            # Only the newest of the waiting calls must still work.
+            newest = pool.submit(surface, client, uploaded)
+            # Both are still waiting; the first call still runs.
+            wait_until(lambda: any(ticket.superseded for ticket in list(tickets)))
+            assert not running.done()
+            release(fault_file)
+            # The older one is answered without being computed.
             assert error_code(older.result()) == "superseded"
-        # It was computed after the blocked one.
-        assert newest.status_code == 200
+            codes = [call.result().status_code for call in (running, newest)]
+        # The newest one was computed after the held one.
+        assert codes == [200, 200]
 
 
 def answered_sizes(calls: list) -> set:

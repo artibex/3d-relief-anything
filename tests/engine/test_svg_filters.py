@@ -7,6 +7,7 @@ import pytest  # parameters
 import resvg_py  # reference rendering
 
 from relief_anything.engine import render, settings  # limits under test
+from relief_anything.engine.render import render_limited  # the real second attempt
 from relief_anything.engine.svg import rasterise_svg, sanitise_svg  # under test
 
 NS = 'xmlns="http://www.w3.org/2000/svg"'  # default namespace
@@ -176,11 +177,24 @@ def test_drawings_without_filters_are_rendered_here(monkeypatch):
 
 def test_a_comment_cannot_hide_a_filter_from_the_removal(monkeypatch):
     """The second attempt really is without the filter."""
-    # Short limits for both attempts.
-    monkeypatch.setattr(render, "RENDER_CPU_SECONDS", 1)
-    monkeypatch.setattr(render, "PLAIN_CPU_SECONDS", 3)
+    real_render = render_limited
+    attempts: list[str] = []
+
+    def first_over_the_limit(text: str, cpu_seconds: int) -> bytes | None:
+        """Fail the attempt with the filter without waiting. Returns: PNG or None."""
+        attempts.append(text)
+        return real_render(text, cpu_seconds) if len(attempts) > 1 else None
+
+    monkeypatch.setattr("relief_anything.engine.svg.render_limited",
+                        first_over_the_limit)
+    # A cheap effect: what counts is that it shows in the pixels if it stays.
     filters = ('<style>.c{filter /* kept */ : url(#f)}</style><filter id="f">'
-               '<feMorphology operator="dilate" radius="9"/></filter>')
-    shape = '<g transform="scale(10)"><rect width="10" height="10" class="c"/></g>'
-    # A filter left in place would exceed both limits and raise.
-    assert rasterise_svg(document(filters, shape))
+               '<feOffset dx="9"/></filter>')
+    shape = '<rect width="40" height="40" class="c"/>'
+    # The same drawing with the effect left in, and one that never had it.
+    with_it = sanitise_svg(document(filters, shape))
+    without = sanitise_svg(document("", '<rect width="40" height="40"/>'))
+    expected = bytes(resvg_py.svg_to_bytes(svg_string=without))
+    # The comparison only means something when the effect changes pixels.
+    assert bytes(resvg_py.svg_to_bytes(svg_string=with_it)) != expected
+    assert rasterise_svg(document(filters, shape)) == (expected, True)

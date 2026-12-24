@@ -1,13 +1,12 @@
 """Builds and previews that fail, are cancelled, run too long or queue up."""
 from __future__ import annotations
 
-import time  # let a slow preview start
 from concurrent.futures import ThreadPoolExecutor  # overlapping requests
 
 import pytest  # parameters
 
 # Application with the fakes and process checks.
-from .conftest import is_alive, recorded_pids, running_app, wait_until
+from .conftest import is_alive, recorded_pids, release, running_app, wait_until
 from .test_api import (
     error_code,
     finished,
@@ -103,30 +102,30 @@ def test_preview_time_limit_and_busy(tmp_path, monkeypatch):
         assert error_code(response) == "time_limit"
 
 
-def test_more_previews_than_slots_are_refused(tmp_path, fault_file):
+def test_more_previews_than_slots_are_refused(tmp_path, fault_file, pid_dir):
     """A second preview gets "busy" while the only slot is taken."""
-    with running_app(
-        tmp_path / "data",
-        preview_timeout_s=8,
-        parallel_previews=1,
-        preview_queue=0,
-    ) as client:
+    limits = {"parallel_previews": 1, "preview_queue": 0}
+    with running_app(tmp_path / "data", **limits) as client:
         uploaded = upload(client).json()
         base = f"/api/uploads/{uploaded['id']}/preview"
         body = {"request": relief_request(uploaded), "variant": "two"}
-        # The first preview keeps the only slot busy.
-        fault_file.write_text("hang")
+        # From now on a file in pid_dir means: a worker has the call.
+        for record in pid_dir.iterdir():
+            record.unlink()
+        # The first preview keeps the only slot until it is released.
+        fault_file.write_text("wait")
         with ThreadPoolExecutor() as pool:
             slow = pool.submit(client.post, base, json=body)
-            wait_until(lambda: client.get("/api/health").is_success and slow.running())
-            time.sleep(1)
+            wait_until(lambda: any(pid_dir.iterdir()))
             # No slot and no waiting place left.
             second = client.post(base, json=body)
             # The event loop stays free while the preview computes.
             assert client.get("/api/health").status_code == 200
             assert (second.status_code, error_code(second)) == (503, "busy")
             assert second.headers["retry-after"] == "2"
-            assert error_code(slow.result()) == "time_limit"
+            # The held preview was not harmed by the refusal.
+            release(fault_file)
+            assert slow.result().status_code == 200
 
 
 def test_queue_length_and_positions(tmp_path, monkeypatch):

@@ -2,8 +2,8 @@
 
 Usage: pass ``Backends(engine="fake_engine", export="fake_export")``. Faults are
 chosen with FAKE_ENGINE_FAULT (crash, hang, tree, memory, error, bug) or by the
-text of FAKE_ENGINE_FAULT_FILE; process ids are written into
-FAKE_ENGINE_PID_DIR when that variable is set.
+text of FAKE_ENGINE_FAULT_FILE, which also knows "wait" (until the release file
+exists); process ids are written into FAKE_ENGINE_PID_DIR when that variable is set.
 """
 from __future__ import annotations
 
@@ -53,6 +53,18 @@ def load_image(path: Path) -> np.ndarray:
         return np.asarray(image.convert("RGBA")).copy()
 
 
+def _stall(fault: str, fault_file: Path) -> None:
+    """Keep a call busy for the faults that take time. Args: fault, its file."""
+    if fault == "wait":
+        # Held until the test says so: no time window decides what overlaps.
+        release = fault_file.with_name(f"{fault_file.name}.release")
+        while not release.exists():
+            time.sleep(0.02)
+    if fault in ("hang", "tree"):
+        # Far longer than any limit under test.
+        time.sleep(600)
+
+
 def _fault() -> None:
     """Misbehave as FAKE_ENGINE_FAULT asks.
 
@@ -88,9 +100,7 @@ def _fault() -> None:
         )
         child.start()
         (Path(pid_dir) / f"grandchild-{child.pid}").touch()
-    if fault in ("hang", "tree"):
-        # Far longer than any limit under test.
-        time.sleep(600)
+    _stall(fault, fault_file)
 
 
 def analyze_image(path: Path, options) -> Analysis:
