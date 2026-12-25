@@ -159,7 +159,9 @@ def test_failing_variant_process_ends_the_build(
             backends=FAKES,
         )
     assert caught.value.code == "worker_crashed"
-    wait_until(lambda: not any(map(is_alive, recorded_pids(pid_dir, "worker")[1:])))
+    # The analysis above ran in this process, which has recorded itself as well.
+    workers = set(recorded_pids(pid_dir, "worker")) - {os.getpid()}
+    wait_until(lambda: not any(map(is_alive, workers)))
 
 
 @pytest.mark.parametrize(

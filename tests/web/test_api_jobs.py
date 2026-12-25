@@ -49,17 +49,25 @@ def test_failures_show_codes_without_paths(client, fault_file, fault, code):
 def test_cancel_ends_the_whole_process_tree(client, pid_dir, monkeypatch):
     """Cancel kills the build process and what it started."""
     uploaded = upload(client).json()
+    # The warm analysis worker stays; folders list files in no fixed order.
+    warm = set(recorded_pids(pid_dir, "worker"))
     monkeypatch.setenv("FAKE_ENGINE_FAULT", "tree")
     body = {"upload_id": uploaded["id"], "request": relief_request(uploaded)}
     # The fake now starts a grandchild and hangs.
     job = client.post("/api/jobs", json=body).json()
     wait_until(lambda: recorded_pids(pid_dir, "grandchild"))
-    pids = recorded_pids(pid_dir, "grandchild") + recorded_pids(pid_dir, "worker")[1:]
-    assert any(map(is_alive, pids))
+
+    def build_pids() -> set[int]:
+        """Processes of the build. Returns: variant workers and grandchildren."""
+        workers = recorded_pids(pid_dir, "worker")
+        return {*workers, *recorded_pids(pid_dir, "grandchild")} - warm
+
+    assert any(map(is_alive, build_pids()))
     # The answer comes after the kill.
     cancelled = client.post(f"/api/jobs/{job['job_id']}/cancel").json()
     assert cancelled["state"] == "cancelled" and cancelled["error"] == ""
-    wait_until(lambda: not any(map(is_alive, pids)), 5)
+    # Read again: the variants start side by side, some after the first look.
+    wait_until(lambda: not any(map(is_alive, build_pids())), 5)
 
 
 @pytest.mark.parametrize(
